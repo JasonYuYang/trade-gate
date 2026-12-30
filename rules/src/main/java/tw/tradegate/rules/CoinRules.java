@@ -49,7 +49,7 @@ public final class CoinRules {
         if (closes.length < STABLE_DAYS) return false;
         double[] last = java.util.Arrays.copyOfRange(closes, closes.length - STABLE_DAYS, closes.length);
         double mid = median(last);
-        for (double c : last) if (Math.abs(c / mid - 1) > STABLE_BAND) return false;
+        for (double c : last) if (Math.abs(c / mid - 1) > STABLE_BAND + 1e-12) return false;
         return true;
     }
 

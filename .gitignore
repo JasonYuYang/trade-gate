@@ -2,3 +2,4 @@
 build/
 local.properties
 .claude/worktrees/
+__pycache__/
