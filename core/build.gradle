@@ -1,0 +1,29 @@
+// 資料、清單、帳本、練習的邏輯：純 Java，不依賴 Android，可以直接在 JVM 上測。
+plugins {
+    id 'java-library'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+dependencies {
+    api project(':rules')
+    // 手機上由 Android 提供；這裡只在編譯和測試時用
+    compileOnly 'org.json:json:20240303'
+    testImplementation 'org.json:json:20240303'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+sourceSets {
+    // 固定的歷史日線和 rules 共用一份
+    test.resources.srcDir '../rules/src/test/resources'
+}
+
+tasks.withType(Test).configureEach {
+    testLogging {
+        events 'failed'
+        exceptionFormat 'full'
+    }
+}
