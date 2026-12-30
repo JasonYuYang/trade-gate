@@ -17,6 +17,10 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    // 行事曆打包一份進 App，還沒下載過時用
+    sourceSets {
+        main.assets.srcDir layout.buildDirectory.dir('generated/events')
+    }
     lint {
         abortOnError true
     }
@@ -26,3 +30,9 @@ dependencies {
     implementation project(':rules')
     implementation project(':core')
 }
+
+def copyEvents = tasks.register('copyEvents', Copy) {
+    from rootProject.file('events.json')
+    into layout.buildDirectory.dir('generated/events')
+}
+tasks.named('preBuild') { dependsOn copyEvents }

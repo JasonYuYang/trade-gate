@@ -10,14 +10,25 @@ public final class CalendarStore {
     private static final String TEXT = "calendar", AT = "calendar.at";
 
     private final Kv kv;
+    /** 打包在 App 裡的那份；還沒下載過時用。沒有是 null。 */
+    private final String bundled;
 
     public CalendarStore(Kv kv) {
-        this.kv = kv;
+        this(kv, null);
     }
 
-    /** 沒有或壞掉是 null。 */
+    public CalendarStore(Kv kv, String bundled) {
+        this.kv = kv;
+        this.bundled = bundled;
+    }
+
+    /** 下載到的優先，沒有就用打包的那份；兩份都不能用是 null。 */
     public Calendar calendar() {
-        String text = kv.get(TEXT);
+        Calendar c = parse(kv.get(TEXT));
+        return c != null ? c : parse(bundled);
+    }
+
+    private static Calendar parse(String text) {
         if (text == null) return null;
         try {
             return Calendar.parse(text);
@@ -39,7 +50,7 @@ public final class CalendarStore {
     /** 下載到目前這份的時間；沒有是 0。 */
     public long fetchedAt() {
         try {
-            return calendar() == null ? 0 : Long.parseLong(String.valueOf(kv.get(AT)));
+            return parse(kv.get(TEXT)) == null ? 0 : Long.parseLong(String.valueOf(kv.get(AT)));
         } catch (NumberFormatException e) {
             return 0;
         }
