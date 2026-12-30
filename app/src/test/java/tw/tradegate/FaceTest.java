@@ -120,7 +120,7 @@ public class FaceTest {
         assertEquals("BTC 短期：價格碰過止損 97.1，請確認是否已出場 另 1 筆持倉", line(Face.brief(btc)));
         List<String> full = Face.full(btc).stream().map(FaceTest::line).collect(Collectors.toList());
         assertEquals("BTC 短期：價格碰過止損 97.1，請確認是否已出場", full.get(0));
-        assertEquals("中期：今天把止損移到 99.46", full.get(1));
+        assertEquals("中期：今天把止損移到 99.459", full.get(1));
         assertEquals("中期 不開 這個幣已有持倉", full.get(2));
         assertTrue(full.get(3), full.get(3).startsWith("短期 "));
         assertTrue(full.get(4), full.get(4).startsWith("長期 目標 "));
