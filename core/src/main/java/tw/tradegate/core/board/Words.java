@@ -1,0 +1,287 @@
+package tw.tradegate.core.board;
+
+import tw.tradegate.core.data.Calendar;
+import tw.tradegate.core.data.CoinData;
+import tw.tradegate.core.data.ErrorKind;
+import tw.tradegate.core.data.Part;
+import tw.tradegate.rules.Allocator;
+import tw.tradegate.rules.CoinCheck;
+import tw.tradegate.rules.Direction;
+import tw.tradegate.rules.Gate;
+import tw.tradegate.rules.Limits;
+import tw.tradegate.rules.LongTerm;
+import tw.tradegate.rules.Market;
+import tw.tradegate.rules.RuleConfig;
+import tw.tradegate.rules.Strategy;
+
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/** 小工具和 App 共用的文字，兩邊才不會說出不同的話。只轉換，不判斷。 */
+public final class Words {
+    private Words() {}
+
+    // ---- 數字與時間 ----
+
+    /** 價格：至少 5 位有效數字，太大的取到整數。 */
+    public static String price(double v) {
+        if (Double.isNaN(v) || Double.isInfinite(v)) return "—";
+        double a = Math.abs(v);
+        int digits = a >= 10_000 ? 0 : a >= 1_000 ? 1 : a >= 10 ? 2 : -1;
+        BigDecimal d = new BigDecimal(v);
+        d = digits >= 0 ? d.setScale(digits, RoundingMode.HALF_UP) : d.round(new MathContext(5, RoundingMode.HALF_UP));
+        return format("#,##0.############", d);
+    }
+
+    public static String usdt(double v) {
+        return Double.isNaN(v) ? "—" : format("#,##0.##", new BigDecimal(v));
+    }
+
+    /** 0.005 → 0.5%。 */
+    public static String percent(double v) {
+        return Double.isNaN(v) ? "—" : format("#,##0.##", new BigDecimal(v * 100)) + "%";
+    }
+
+    private static String format(String pattern, BigDecimal v) {
+        DecimalFormat f = new DecimalFormat(pattern, DecimalFormatSymbols.getInstance(Locale.ROOT));
+        f.setRoundingMode(RoundingMode.HALF_UP);
+        String s = f.format(v);
+        return s.equals("-0") ? "0" : s;
+    }
+
+    /** 今天的只寫時間，不是今天的加上日期。 */
+    public static String time(long at, long now, ZoneId zone) {
+        ZonedDateTime t = Instant.ofEpochMilli(at).atZone(zone);
+        String hm = String.format(Locale.ROOT, "%02d:%02d", t.getHour(), t.getMinute());
+        return t.toLocalDate().equals(Instant.ofEpochMilli(now).atZone(zone).toLocalDate()) ? hm : date(at, zone) + " " + hm;
+    }
+
+    public static String date(long at, ZoneId zone) {
+        ZonedDateTime t = Instant.ofEpochMilli(at).atZone(zone);
+        return t.getMonthValue() + "/" + t.getDayOfMonth();
+    }
+
+    /** SOLUSDT → SOL。 */
+    public static String base(String symbol) {
+        return symbol.endsWith("USDT") ? symbol.substring(0, symbol.length() - 4) : symbol;
+    }
+
+    // ---- 狀態 ----
+
+    /** 標題右邊那句：資料時間，或為什麼不是今天的。 */
+    public static String status(Board b, Busy.State busy, ZoneId zone) {
+        if (busy == Busy.State.BUSY) return "更新中…";
+        if (b.freshness == Board.Freshness.EMPTY) return "還沒有資料，點 ↻ 重試";
+        String t = time(b.dataAt, b.now, zone);
+        if (busy == Busy.State.TIMED_OUT || b.lastRunFailed) return "更新失敗，顯示 " + t + " 的資料";
+        return b.freshness == Board.Freshness.STALE ? "資料已舊：" + t : t + " 更新";
+    }
+
+    /** 狀態那句要不要用琥珀色。 */
+    public static boolean statusIsWarning(Board b, Busy.State busy) {
+        return busy == Busy.State.TIMED_OUT || (busy == Busy.State.IDLE && b.freshness != Board.Freshness.FRESH);
+    }
+
+    /** 可開 1・持倉 2・不開 5；讀不到的另外算，不混進「不開」。 */
+    public static String counts(Board b) {
+        StringBuilder s = new StringBuilder("可開 " + b.openCount() + "・持倉 " + b.holdingCount + "・不開 "
+                + (b.count(Plan.Verdict.NO_OPEN)));
+        int unknown = b.count(Plan.Verdict.UNKNOWN), none = b.count(Plan.Verdict.NO_DATA);
+        if (unknown > 0) s.append("・無法判斷 ").append(unknown);
+        if (none > 0) s.append("・資料不足 ").append(none);
+        return s.toString();
+    }
+
+    public static String openRisk(Board b) {
+        return "持倉風險 " + percent(b.openRisk) + "／" + percent(RuleConfig.TOTAL_RISK_CAP);
+    }
+
+    public static String event(Calendar.Type t) {
+        switch (t) {
+            case FOMC: return "聯準會利率";
+            case CPI: return "CPI";
+            default: return "非農";
+        }
+    }
+
+    public static String nextEvent(Board b, ZoneId zone) {
+        if (b.eventWithin24h == null || b.nextEvent == null) return "行事曆未取得";
+        return "下個數據 " + date(b.nextEvent.at, zone) + " " + event(b.nextEvent.type);
+    }
+
+    // ---- 結論 ----
+
+    public static String direction(Direction d) {
+        return d == Direction.LONG ? "做多" : "做空";
+    }
+
+    public static String strategy(Strategy s) {
+        return s == Strategy.MID ? "中期" : s == Strategy.SHORT ? "短期" : "長期";
+    }
+
+    public static String verdict(Plan p) {
+        String way = p.signal.direction == Direction.SHORT ? "空" : "多";
+        switch (p.verdict) {
+            case OPEN: return "可開" + way;
+            case HALF: return "減半開" + way;
+            case NO_OPEN: return "不開";
+            case UNKNOWN: return "無法判斷";
+            case NO_DATA: return "資料不足";
+            default: return "不適用";
+        }
+    }
+
+    /** 小工具一行放得下的理由：最重要的那一條。 */
+    public static String shortReason(Board.Row r, Plan p) {
+        List<String> all = reasons(r, p);
+        return all.isEmpty() ? "" : all.get(0);
+    }
+
+    /** 每一條理由，最重要的在前。 */
+    public static List<String> reasons(Board.Row r, Plan p) {
+        List<String> out = new ArrayList<>();
+        CoinCheck.Signal s = p.signal;
+        boolean mid = p.strategy == Strategy.MID;
+        switch (s.kind) {
+            case NO_DATA:
+                out.add(noData(r, p));
+                return out;
+            case NOT_APPLICABLE:
+                out.add("只有 BTC、ETH 做" + strategy(p.strategy));
+                return out;
+            case NO_SIGNAL:
+                out.add(noSignal(r, mid));
+                return out;
+            case ALT_NO_SHORT:
+                out.add("在 200 日均線下，山寨幣不做空");
+                return out;
+            case MISSED:
+                out.add("訊號已過 1 根，不追");
+                return out;
+            default:
+        }
+        for (Gate.Reason g : s.gate.blocks) out.add(gate(g, p, r));
+        for (Limits.Block b : p.blocks) out.add(limit(b, p));
+        if (p.slot != null && p.slot.outcome != Allocator.Outcome.OPEN) out.add(slot(p));
+        if (s.gate.decision == Gate.Decision.NO_OPEN && s.gate.blocks.isEmpty()) out.add("兩個以上減半條件，不開");
+        if (p.priceMissing) out.add((s.market == Market.FUTURES ? "合約" : "") + "價格未取得，無法判斷");
+        for (Gate.Reason g : s.gate.unknowns) out.add(gate(g, p, r));
+        for (Gate.Reason g : s.gate.halvings) out.add(gate(g, p, r));
+        out.add(signal(s.direction, mid));
+        return out;
+    }
+
+    private static String signal(Direction d, boolean mid) {
+        String line = mid ? "20 日" : "前 55 根 4 小時";
+        return d == Direction.LONG ? "突破" + line + "高點" : "跌破" + line + "低點";
+    }
+
+    private static String noSignal(Board.Row r, boolean mid) {
+        if (r.check.midReading == null) return "沒有訊號";
+        boolean above = r.check.midReading.close > r.check.midReading.sma200;
+        String side = above ? "在 200 日均線上" : "在 200 日均線下";
+        return side + (above ? "，還沒突破高點" : "，還沒跌破低點");
+    }
+
+    private static String noData(Board.Row r, Plan p) {
+        String block = block(r.block, r.coin);
+        if (block != null) return block;
+        CoinCheck.Signal s = p.signal;
+        if (s.barsMissing > 0) return "還差 " + s.barsMissing + (p.strategy == Strategy.MID ? " 天" : " 根 4 小時線");
+        Part<?> part = p.strategy == Strategy.MID || r.check.dailyCloseAt == 0 ? r.coin.daily : r.coin.h4;
+        if (part.error != null) return error(part.error);
+        switch (s.problem) {
+            case DUPLICATE: return "價格資料重複";
+            case GAP: return "價格資料中斷";
+            default: return "還沒有最新的收盤資料";
+        }
+    }
+
+    /** 幣本身的問題；沒問題是 null。 */
+    public static String block(CoinData.Block b, CoinData c) {
+        switch (b) {
+            case NONE: return null;
+            case NOT_LISTED: return "幣安已沒有這個交易對";
+            case NOT_TRADING: return "幣安暫停交易或已下架";
+            default: return c.status.error != null ? error(c.status.error)
+                    : b == CoinData.Block.NEVER_LOADED ? "還沒讀取過" : "今天還沒更新";
+        }
+    }
+
+    public static String error(ErrorKind e) {
+        switch (e) {
+            case OFFLINE: return "連不上幣安";
+            case REGION_BLOCKED: return "這個網路所在地區不能讀";
+            case RATE_LIMITED: return "讀取太頻繁，稍後再試";
+            case NOT_FOUND: return "幣安找不到這個交易對";
+            case SERVER: return "幣安伺服器暫時有問題";
+            default: return "收到的資料格式不對";
+        }
+    }
+
+    private static String gate(Gate.Reason g, Plan p, Board.Row r) {
+        switch (g) {
+            case STOP_TOO_CLOSE: return "止損太近（" + percent(p.signal.stopDist) + "）";
+            case FUNDING_NEGATIVE_NO_SHORT: return "資金費率為負，不追空";
+            case STOP_LINE: return strategy(p.strategy) + "已到停手線";
+            case HIGH_VOL: return "波動偏高（年化 " + percent(r.check.vol30) + "）";
+            case WIDE_STOP: return "止損較遠（" + percent(p.signal.stopDist) + "）";
+            case FUNDING_HIGH: return "資金費率偏高";
+            case EVENT_SOON: return "24 小時內有重要數據";
+            case DRAWDOWN_HALF: return strategy(p.strategy) + "回撤到減半線";
+            case FUNDING_MISSING: return "資金費率未取得";
+            case EVENT_UNKNOWN: return "行事曆未取得";
+            default: return "波動算不出來";
+        }
+    }
+
+    private static String limit(Limits.Block b, Plan p) {
+        switch (b) {
+            case RISK_ABOVE_CAP: return "單筆風險超過" + strategy(p.strategy) + "上限 " + percent(Limits.riskCap(p.strategy));
+            case REWARD_RISK_LOW: return "盈虧比低於 2";
+            case REWARD_RISK_HIGH: return "盈虧比高於 5";
+            default: return "離訊號價太遠，不追";
+        }
+    }
+
+    private static String slot(Plan p) {
+        switch (p.slot.outcome) {
+            case ALREADY_HELD: return "這個幣已有持倉";
+            case QUOTA_FULL: return "風險額度已滿（" + percent(RuleConfig.TOTAL_RISK_CAP) + "）";
+            case INSUFFICIENT_FUNDS: return "資金不足，跳過";
+            default: return "現價已越過止損";
+        }
+    }
+
+    /** 持倉今天要做的事；不用動也要說。 */
+    public static String stop(StopAdvice s) {
+        switch (s.action) {
+            case MOVE: return "今天把止損移到 " + price(s.to);
+            case EXIT_NOW: return "已越過止損 " + price(s.to) + "，直接出場";
+            case MAYBE_HIT: return "價格碰過止損 " + price(s.to) + "，請確認是否已出場";
+            case NO_DATA: return "資料不足，算不出今天的止損";
+            case KEEP: return "止損不用動：" + price(s.to);
+            default: return "長期持有";
+        }
+    }
+
+    /** 長期狀態；不適用是 null。 */
+    public static String longTerm(Board.Row r) {
+        LongTerm.Reading l = r.check.longTerm;
+        if (l == null) return null;
+        if (l.target == null) return "資料不足";
+        return "目標 " + percent(l.target) + "（" + l.onCount + "/4 條線）";
+    }
+
+    public static final String UNTESTED_SHORT = "未回測";
+    public static final String UNTESTED = "這個幣沒有回測，規則不一定適用";
+}
