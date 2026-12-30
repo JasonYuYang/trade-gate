@@ -113,4 +113,14 @@ public class MidTermTest {
         assertEquals(95, MidTerm.trailStop(Direction.SHORT, 100, 95), 0);
         assertEquals(100, MidTerm.trailStop(Direction.SHORT, 100, 105), 0);
     }
+
+    /** 止損追過現價就掛不出去了，要直接出場。 */
+    @Test
+    public void stopBeyondPriceMeansExitNow() {
+        assertTrue(MidTerm.stopAlreadyPassed(Direction.LONG, 105, 104));
+        assertTrue(MidTerm.stopAlreadyPassed(Direction.LONG, 105, 105));
+        assertFalse(MidTerm.stopAlreadyPassed(Direction.LONG, 105, 105.1));
+        assertTrue(MidTerm.stopAlreadyPassed(Direction.SHORT, 95, 96));
+        assertFalse(MidTerm.stopAlreadyPassed(Direction.SHORT, 95, 94));
+    }
 }

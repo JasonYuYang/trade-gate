@@ -6,24 +6,29 @@ public final class DrawdownLines {
 
     public enum Level { NORMAL, HALF, STOP }
 
-    /** 中期回撤線以每筆風險 1% 為準；平均風險較低時按比例縮小，最低為一半；較高時不放大。 */
-    public static double midScale(double avgRisk) {
-        return Math.max(RuleConfig.MID_DD_MIN_SCALE, Math.min(1, avgRisk / RuleConfig.MID_DD_BASE_RISK));
+    /**
+     * 中期要不要用較嚴的門檻：觀察清單只有 BTC、ETH（或其中一個），而且每筆風險不超過 0.5%。
+     *
+     * @param risk 使用者設定的每筆風險，減半之前的
+     */
+    public static boolean strictMid(java.util.Collection<String> watchlist, double risk) {
+        return !watchlist.isEmpty() && RuleConfig.MAJORS.containsAll(watchlist)
+                && risk <= RuleConfig.MID_STRICT_MAX_RISK + 1e-12;
     }
 
     /**
-     * @param drawdown    目前回撤（正數，0.13 表示 13%）
-     * @param lossStreak  目前連虧筆數
-     * @param avgRisk     這個策略平均每筆風險（只有中期用得到）
+     * @param drawdown   目前回撤（正數，0.13 表示 13%）
+     * @param lossStreak 目前連虧筆數
+     * @param strictMid  見 strictMid()；只有中期用得到
      */
-    public static Level level(Strategy s, double drawdown, int lossStreak, double avgRisk) {
+    public static Level level(Strategy s, double drawdown, int lossStreak, boolean strictMid) {
         double half, stop;
         int maxLosses;
         switch (s) {
             case MID:
-                half = RuleConfig.MID_HALF_DD * midScale(avgRisk);
-                stop = RuleConfig.MID_STOP_DD * midScale(avgRisk);
-                maxLosses = RuleConfig.MID_STOP_LOSSES;
+                half = strictMid ? RuleConfig.MID_STRICT_HALF_DD : RuleConfig.MID_HALF_DD;
+                stop = strictMid ? RuleConfig.MID_STRICT_STOP_DD : RuleConfig.MID_STOP_DD;
+                maxLosses = strictMid ? RuleConfig.MID_STRICT_STOP_LOSSES : RuleConfig.MID_STOP_LOSSES;
                 break;
             case SHORT:
                 half = RuleConfig.SHORT_HALF_DD;

@@ -14,6 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(HERE, "..", "..", "rules", "src", "test", "resources", "fixtures")
 OUT = os.path.join(FIX, "midterm-trades.csv")
 SMA_N, CH_N, MIN_D = 200, 20, 0.005
+SYMBOLS = [c + "USDT" for c in "BTC ETH SOL BNB SUI XRP DOGE AVAX".split()]
+CAN_SHORT = {"BTCUSDT", "ETHUSDT"}  # 山寨幣不做空
 
 
 def load(symbol):
@@ -61,6 +63,8 @@ def trades(symbol):
         sig = signal(c, sma[i], hi[i], lo[i])
         mid = None if hi[i] is None else (hi[i] + lo[i]) / 2
         if pos is None:
+            if sig == "SHORT" and symbol not in CAN_SHORT:
+                continue
             if sig and abs(c - mid) / c >= MIN_D:
                 pos = {"dir": sig, "t": t, "px": c, "stop": mid}
             continue
@@ -83,7 +87,7 @@ def trades(symbol):
 
 def render():
     lines = ["symbol,dir,entry_date,entry_price,exit_date,exit_price,exit"]
-    for s in ("BTCUSDT", "ETHUSDT"):
+    for s in SYMBOLS:
         for tr in trades(s):
             lines.append(",".join(repr(x) if isinstance(x, float) else str(x) for x in tr))
     return "\n".join(lines) + "\n"

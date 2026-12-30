@@ -11,6 +11,7 @@ import java.util.List;
  * - 進場隔天起，盤中碰到止損就出：做多看最低價，做空看最高價，以止損價出場；
  *   開盤已經越過止損，就以開盤價出場。
  * - 沒被止損的那天收盤，出現反向訊號就以收盤價平倉，不反手。
+ *   （實際上不會發生：反向訊號收在 20 日極值，一定先越過中點的止損。留著是因為規則這樣寫。）
  * - 都沒有的話，收盤後用同一公式更新止損，只往有利方向移。
  * - 出場那一天不再進場；下一根日線起，條件成立就可以再進。
  *
@@ -45,7 +46,8 @@ public final class MidTermReplay {
         }
     }
 
-    public static List<Trade> run(List<Bar> daily) {
+    /** @param allowShort 只有 BTC、ETH 可以做空（見 Markets）；其他幣傳 false */
+    public static List<Trade> run(List<Bar> daily, boolean allowShort) {
         List<Trade> out = new ArrayList<>();
         Direction dir = null;
         long entryTime = 0;
@@ -69,7 +71,8 @@ public final class MidTermReplay {
                 stop = MidTerm.trailStop(dir, stop, r.stop);
                 continue;
             }
-            if (r.direction() != null && !MidTerm.stopTooClose(r.stopDist)) {
+            if (r.direction() != null && (allowShort || r.direction() == Direction.LONG)
+                    && !MidTerm.stopTooClose(r.stopDist)) {
                 dir = r.direction();
                 entryTime = b.openTime;
                 entry = r.close;

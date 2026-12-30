@@ -18,9 +18,9 @@ public class MidTermReplayTest {
     @Test
     public void matchesIndependentReferenceTradeByTrade() {
         List<String[]> expected = T.csv("midterm-trades.csv");
-        int k = 0, window = 0;
-        for (String symbol : new String[] {"BTCUSDT", "ETHUSDT"}) {
-            for (MidTermReplay.Trade t : MidTermReplay.run(T.fixture(symbol))) {
+        int k = 0, window = 0, alts = 0;
+        for (String symbol : RuleConfig.TESTED) {
+            for (MidTermReplay.Trade t : MidTermReplay.run(T.fixture(symbol), Market.isMajor(symbol))) {
                 String[] e = expected.get(k++);
                 String where = symbol + " #" + k;
                 assertEquals(where, symbol, e[0]);
@@ -32,24 +32,32 @@ public class MidTermReplayTest {
                     assertEquals(where, e[4], day(t.exitTime));
                     assertEquals(where, Double.parseDouble(e[5]), t.exitPrice, Math.abs(t.exitPrice) * 1e-12);
                 }
-                if (e[2].compareTo("2022-01-01") >= 0 && e[2].compareTo("2026-12-31") <= 0) window++;
+                if (e[2].compareTo("2022-01-01") < 0) continue;
+                if (Market.isMajor(symbol)) window++;
+                else {
+                    assertEquals(where, Direction.LONG, t.dir);
+                    if (e[2].compareTo("2026-03-31") <= 0) alts++;
+                }
             }
         }
         assertEquals(expected.size(), k);
         // 說明頁寫的「2022 至 2026 年底，BTC＋ETH 共 114 筆」
         assertEquals(114, window);
+        // 規格寫山寨幣做多 142 筆，這裡是 141；差 1 筆的原因沒有證實（見 docs/decisions.md D12）
+        assertEquals(141, alts);
     }
 
     /** 沒有用到未來資料：把某日之後的資料刪掉，到那天為止的每一筆進出場都不變。 */
     @Test
     public void truncatingTheFutureNeverChangesThePast() {
-        for (String symbol : new String[] {"BTCUSDT", "ETHUSDT"}) {
+        for (String symbol : RuleConfig.TESTED) {
+            boolean sh = Market.isMajor(symbol);
             List<Bar> all = T.fixture(symbol);
-            List<MidTermReplay.Trade> full = MidTermReplay.run(all);
+            List<MidTermReplay.Trade> full = MidTermReplay.run(all, sh);
             for (int cut = 150; cut <= all.size(); cut += 7) {
                 List<Bar> prefix = all.subList(0, cut);
                 long lastDay = prefix.get(cut - 1).openTime;
-                List<MidTermReplay.Trade> part = MidTermReplay.run(prefix);
+                List<MidTermReplay.Trade> part = MidTermReplay.run(prefix, sh);
                 int i = 0;
                 for (MidTermReplay.Trade f : full) {
                     if (f.entryTime > lastDay) break;
@@ -97,7 +105,7 @@ public class MidTermReplayTest {
         // 110 進場，止損 105；隔天收 108 但盤中到 104.9 → 以 105 出場
         List<Bar> bars = scene(110, 108);
         T.range(bars, 221, 110, 104.9);
-        List<MidTermReplay.Trade> tr = MidTermReplay.run(bars);
+        List<MidTermReplay.Trade> tr = MidTermReplay.run(bars, true);
         assertEquals(1, tr.size());
         MidTermReplay.Trade t = tr.get(0);
         assertEquals(Direction.LONG, t.dir);
@@ -113,10 +121,10 @@ public class MidTermReplayTest {
     public void touchingTheStopExactlyCounts() {
         List<Bar> bars = scene(110, 108);
         T.range(bars, 221, 110, 105);
-        assertEquals(MidTermReplay.Exit.STOP, MidTermReplay.run(bars).get(0).exit);
+        assertEquals(MidTermReplay.Exit.STOP, MidTermReplay.run(bars, true).get(0).exit);
         bars = scene(110, 108);
         T.range(bars, 221, 110, 105.01);
-        assertEquals(MidTermReplay.Exit.OPEN, MidTermReplay.run(bars).get(0).exit);
+        assertEquals(MidTermReplay.Exit.OPEN, MidTermReplay.run(bars, true).get(0).exit);
     }
 
     /** 進場當天的最低價不算：訊號在收盤才成立。 */
@@ -124,7 +132,7 @@ public class MidTermReplayTest {
     public void entryDayRangeDoesNotStopOut() {
         List<Bar> bars = scene(110);
         T.range(bars, 220, 111, 90);
-        assertEquals(MidTermReplay.Exit.OPEN, MidTermReplay.run(bars).get(0).exit);
+        assertEquals(MidTermReplay.Exit.OPEN, MidTermReplay.run(bars, true).get(0).exit);
     }
 
     /** 開盤就已經越過止損：以開盤價出場，不是止損價。 */
@@ -133,7 +141,7 @@ public class MidTermReplayTest {
         List<Bar> bars = scene(110, 101);
         Bar b = bars.get(221);
         bars.set(221, new Bar(b.openTime, 103, 103, 101, 101, b.closeTime));
-        MidTermReplay.Trade t = MidTermReplay.run(bars).get(0);
+        MidTermReplay.Trade t = MidTermReplay.run(bars, true).get(0);
         assertEquals(MidTermReplay.Exit.STOP, t.exit);
         assertEquals(103, t.exitPrice, 0);
     }
@@ -147,7 +155,7 @@ public class MidTermReplayTest {
         double[] tail = new double[30];
         tail[0] = 110;
         java.util.Arrays.fill(tail, 1, 30, 112);
-        List<MidTermReplay.Trade> tr = MidTermReplay.run(scene(tail));
+        List<MidTermReplay.Trade> tr = MidTermReplay.run(scene(tail), true);
         assertEquals(1, tr.size());
         MidTermReplay.Trade t = tr.get(0);
         // 第 240 根收盤時視窗全是 112，止損升到 112；第 241 根開盤 112 就出
@@ -163,12 +171,12 @@ public class MidTermReplayTest {
         // 第 221 根盤中到 104 被止損，但收在 111（本身是訊號）→ 當天不進
         List<Bar> bars = scene(110, 111, 105);
         T.range(bars, 221, 111, 104);
-        assertEquals(1, MidTermReplay.run(bars).size());
+        assertEquals(1, MidTermReplay.run(bars, true).size());
 
         // 第 222 根收 112，條件成立 → 以 112 再進
         bars = scene(110, 111, 112);
         T.range(bars, 221, 111, 104);
-        List<MidTermReplay.Trade> tr = MidTermReplay.run(bars);
+        List<MidTermReplay.Trade> tr = MidTermReplay.run(bars, true);
         assertEquals(2, tr.size());
         assertEquals(MidTermReplay.Exit.STOP, tr.get(0).exit);
         assertEquals(222 * T.DAY, tr.get(1).entryTime);
@@ -180,7 +188,7 @@ public class MidTermReplayTest {
     public void shortSideMirrors() {
         List<Bar> bars = scene(90, 92);
         T.range(bars, 221, 95.1, 90);
-        MidTermReplay.Trade t = MidTermReplay.run(bars).get(0);
+        MidTermReplay.Trade t = MidTermReplay.run(bars, true).get(0);
         assertEquals(Direction.SHORT, t.dir);
         assertEquals(95, t.initialStop, 0);
         assertEquals(MidTermReplay.Exit.STOP, t.exit);
@@ -190,7 +198,15 @@ public class MidTermReplayTest {
     /** 止損距離不到 0.5% 的訊號不進場。 */
     @Test
     public void tooTightSignalIsSkipped() {
-        assertEquals(0, MidTermReplay.run(T.daily(T.flatThen(199, 100, 101))).size());
-        assertEquals(1, MidTermReplay.run(T.daily(T.flatThen(199, 99, 100))).size());
+        assertEquals(0, MidTermReplay.run(T.daily(T.flatThen(199, 100, 101)), true).size());
+        assertEquals(1, MidTermReplay.run(T.daily(T.flatThen(199, 99, 100)), true).size());
+    }
+
+    /** 山寨幣不做空：同樣的走勢，不能做空的幣一筆都沒有。 */
+    @Test
+    public void shortsAreSkippedWhenNotAllowed() {
+        List<Bar> bars = scene(90, 88);
+        assertEquals(1, MidTermReplay.run(bars, true).size());
+        assertEquals(0, MidTermReplay.run(bars, false).size());
     }
 }

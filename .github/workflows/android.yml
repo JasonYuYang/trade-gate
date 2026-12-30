@@ -19,6 +19,8 @@ jobs:
           java-version: '17'
       - name: Second calculation matches the committed trade list
         run: python3 tools/reference/midterm_reference.py --check
+      - name: Events file matches its generator
+        run: python3 tools/calendar/make_events.py --check
       - name: Unit tests
         run: ./gradlew :rules:test testDebugUnitTest --console=plain
       - name: Build

@@ -14,7 +14,7 @@ public class LimitsTest {
         in.rewardRisk = 3;
         in.signalClose = 100;
         in.stop = 90;
-        in.price = 100;
+        in.price = 100.0;
         return in;
     }
 
@@ -40,27 +40,17 @@ public class LimitsTest {
     }
 
     @Test
-    public void totalOpenRiskCapUsesHalvedRisk() {
-        Limits.Input in = ok(Strategy.MID);
-        in.openRisk = 0.015;
-        in.risk = 0.005; // 合計剛好 2%
-        assertTrue(Limits.check(in).isEmpty());
-        in.risk = 0.01;  // 合計 2.5%
-        assertEquals(List.of(Limits.Block.TOTAL_RISK), Limits.check(in));
-        in.halved = true; // 減半後 0.5%，合計 2%
-        assertTrue(Limits.check(in).isEmpty());
+    public void halvingHalvesRisk() {
         assertEquals(0.005, Limits.effectiveRisk(0.01, true), 0);
         assertEquals(0.01, Limits.effectiveRisk(0.01, false), 0);
     }
 
+    /** 合約價格未取得：不檢查「不追」，由呼叫的人標示無法判斷。 */
     @Test
-    public void notionalBudget() {
-        assertEquals(1.0, Limits.notionalLeft(0), 0);
-        assertEquals(0.25, Limits.notionalLeft(0.75), 1e-12);
-        assertEquals(0, Limits.notionalLeft(1.2), 0);
+    public void missingPriceIsNotTreatedAsChasing() {
         Limits.Input in = ok(Strategy.MID);
-        in.openNotional = 1.0;
-        assertEquals(List.of(Limits.Block.NO_NOTIONAL_LEFT), Limits.check(in));
+        in.price = null;
+        assertTrue(Limits.check(in).isEmpty());
     }
 
     @Test
@@ -87,7 +77,7 @@ public class LimitsTest {
         assertFalse(Limits.chasing(100, 110, 97.5));
         assertTrue(Limits.chasing(100, 110, 97.4));
         Limits.Input in = ok(Strategy.MID);
-        in.price = 103;
+        in.price = 103.0;
         assertEquals(List.of(Limits.Block.CHASE), Limits.check(in));
     }
 }

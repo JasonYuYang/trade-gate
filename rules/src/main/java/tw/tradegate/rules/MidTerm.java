@@ -73,4 +73,11 @@ public final class MidTerm {
     public static double trailStop(Direction dir, double current, double candidate) {
         return dir == Direction.LONG ? Math.max(current, candidate) : Math.min(current, candidate);
     }
+
+    /**
+     * 止損已經在現價不利的那一側（盤整時通道中點會追過現價），掛不出去：要直接出場，不是「把止損移到 X」。
+     */
+    public static boolean stopAlreadyPassed(Direction dir, double stop, double price) {
+        return dir == Direction.LONG ? price <= stop : price >= stop;
+    }
 }

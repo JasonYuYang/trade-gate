@@ -65,14 +65,11 @@ public final class Gate {
 
         if (mid && in.stopDist > RuleConfig.HALF_MID_STOP_DIST) halves.add(Reason.WIDE_STOP);
 
-        // 資金費率：做多看是不是太高；短期做空看是不是負的；中期做空用不到
-        boolean fundingMatters = isLong || !mid;
-        if (fundingMatters) {
+        // 資金費率只有短期用：做多看是不是太高，做空看是不是負的。中期做多用現貨，做空也沒有這條規則
+        if (!mid) {
             if (in.funding7d == null) unknowns.add(Reason.FUNDING_MISSING);
             else if (isLong) {
-                if (in.funding7d >= (mid ? RuleConfig.HALF_MID_FUNDING : RuleConfig.HALF_SHORT_FUNDING)) {
-                    halves.add(Reason.FUNDING_HIGH);
-                }
+                if (in.funding7d >= RuleConfig.HALF_SHORT_FUNDING) halves.add(Reason.FUNDING_HIGH);
             } else if (in.funding7d < 0) blocks.add(Reason.FUNDING_NEGATIVE_NO_SHORT);
         }
 

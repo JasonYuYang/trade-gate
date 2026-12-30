@@ -54,18 +54,27 @@ public class GateTest {
     }
 
     @Test
-    public void fundingThresholdsForLongs() {
-        Gate.Input mid = clean(Strategy.MID, Direction.LONG);
-        mid.funding7d = 0.000299;
-        assertEquals(Gate.Decision.OPEN, Gate.decide(mid).decision);
-        mid.funding7d = 0.0003; // 等於門檻：算（規則是 ≥）
-        assertEquals(List.of(Gate.Reason.FUNDING_HIGH), Gate.decide(mid).halvings);
-
+    public void fundingThresholdForShortTermLongs() {
         Gate.Input sh = clean(Strategy.SHORT, Direction.LONG);
         sh.funding7d = 0.000099;
         assertEquals(Gate.Decision.OPEN, Gate.decide(sh).decision);
-        sh.funding7d = 0.0001;
+        sh.funding7d = 0.0001; // 等於門檻：算（規則是 ≥）
+        assertEquals(List.of(Gate.Reason.FUNDING_HIGH), Gate.decide(sh).halvings);
         assertEquals(Gate.Decision.HALF, Gate.decide(sh).decision);
+    }
+
+    /** 中期做多用現貨、做空沒有這條規則：資金費率再高、再負、缺漏都不影響。 */
+    @Test
+    public void midTermIgnoresFunding() {
+        for (Direction d : Direction.values()) {
+            for (Double f : new Double[] {0.01, -0.01, null}) {
+                Gate.Input in = clean(Strategy.MID, d);
+                in.funding7d = f;
+                Gate.Result r = Gate.decide(in);
+                assertEquals(Gate.Decision.OPEN, r.decision);
+                assertTrue(r.unknowns.isEmpty());
+            }
+        }
     }
 
     /** 資金費率高只影響做多。 */
@@ -113,10 +122,9 @@ public class GateTest {
         assertEquals(Gate.Decision.NO_OPEN, r.decision);
         assertEquals(List.of(Gate.Reason.HIGH_VOL, Gate.Reason.EVENT_SOON), r.halvings);
         in.stopDist = 0.12;
-        in.funding7d = 0.0005;
         in.drawdown = DrawdownLines.Level.HALF;
         r = Gate.decide(in);
-        assertEquals(5, r.halvings.size());
+        assertEquals(4, r.halvings.size());
         assertEquals(Gate.Decision.NO_OPEN, r.decision);
     }
 
@@ -143,7 +151,7 @@ public class GateTest {
     /** 資金費率缺漏：不當成 0。用得到它的情況一律「無法判斷」。 */
     @Test
     public void missingFundingIsUnknownNotZero() {
-        Gate.Input in = clean(Strategy.MID, Direction.LONG);
+        Gate.Input in = clean(Strategy.SHORT, Direction.LONG);
         in.funding7d = null;
         Gate.Result r = Gate.decide(in);
         assertEquals(Gate.Decision.UNKNOWN, r.decision);
@@ -152,19 +160,6 @@ public class GateTest {
         in = clean(Strategy.SHORT, Direction.SHORT);
         in.funding7d = null;
         assertEquals(Gate.Decision.UNKNOWN, Gate.decide(in).decision);
-        in = clean(Strategy.SHORT, Direction.LONG);
-        in.funding7d = null;
-        assertEquals(Gate.Decision.UNKNOWN, Gate.decide(in).decision);
-    }
-
-    /** 中期做空用不到資金費率，缺了也能判斷。 */
-    @Test
-    public void midTermShortDoesNotNeedFunding() {
-        Gate.Input in = clean(Strategy.MID, Direction.SHORT);
-        in.funding7d = null;
-        Gate.Result r = Gate.decide(in);
-        assertEquals(Gate.Decision.OPEN, r.decision);
-        assertTrue(r.unknowns.isEmpty());
     }
 
     /** 缺的資料只可能讓結果更嚴：一項減半＋一項未知，不能說「減半開」。 */
@@ -184,7 +179,7 @@ public class GateTest {
         Gate.Input in = clean(Strategy.MID, Direction.LONG);
         in.vol30 = 0.80;
         in.stopDist = 0.12;
-        in.funding7d = null;
+        in.eventWithin24h = null;
         assertEquals(Gate.Decision.NO_OPEN, Gate.decide(in).decision);
 
         in = clean(Strategy.MID, Direction.LONG);
