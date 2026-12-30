@@ -314,6 +314,10 @@ public class JudgeActivity extends BaseActivity {
             if (o.none() != null) c.addView(Ui.body(this, o.none()), Ui.gap(this, 4));
             for (String s : o.notes()) c.addView(Ui.warn(this, s), Ui.gap(this, 4));
             lines(c, o.lines());
+            if (p.canOpen()) {
+                c.addView(Ui.button(this, "記到模擬帳本", false,
+                        () -> startActivity(TradeActivity.newTrade(this, symbol, p.strategy))), Ui.gap(this, 8));
+            }
             orders.addView(c, Ui.gap(this, 10));
         }
     }

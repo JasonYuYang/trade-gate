@@ -1,0 +1,114 @@
+package tw.tradegate;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import tw.tradegate.core.ledger.LedgerException;
+import tw.tradegate.core.ledger.LedgerWords;
+
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+
+/** 帳本三頁共用的元件，和「存檔、通知小工具」這個動作。 */
+final class LedgerUi {
+    static final String SAVE_FAILED = "沒有存成功。請確認手機還有空間，再試一次";
+
+    private LedgerUi() {}
+
+    /** 改帳本，成功就通知小工具和其他頁。在背景執行緒呼叫。回傳失敗的原因；成功是 null。 */
+    static String change(Context c, Runnable work) {
+        String error = attempt(work);
+        if (error == null) redraw(c);
+        return error;
+    }
+
+    /** 跑一段會丟例外的帳本動作，換成給使用者看的話。 */
+    static String attempt(Runnable work) {
+        try {
+            work.run();
+            return null;
+        } catch (LedgerException e) {
+            return LedgerWords.error(e.code);
+        } catch (RuntimeException e) {
+            android.util.Log.w("trade-gate", "ledger change failed", e);
+            return SAVE_FAILED;
+        }
+    }
+
+    /** 已經存好了，重畫失敗不能說成沒存。 */
+    static void redraw(Context c) {
+        try {
+            Updates.redraw(c);
+        } catch (RuntimeException e) {
+            android.util.Log.w("trade-gate", "redraw failed", e);
+        }
+    }
+
+    /** 賺賠：紅綠之外，文字本身就有 ▲▼ 和「賺／賠」。 */
+    static TextView result(Context c, String text, int sign) {
+        return Ui.text(c, text, 15, sign > 0 ? R.color.up : sign < 0 ? R.color.down : R.color.ink);
+    }
+
+    /** 並排的按鈕；字體放大時改成直排，免得字被擠成好幾行。 */
+    static LinearLayout buttons(Context c, View... all) {
+        boolean column = c.getResources().getConfiguration().fontScale > 1.3f;
+        LinearLayout l = column ? Ui.column(c) : new LinearLayout(c);
+        for (int i = 0; i < all.length; i++) {
+            LinearLayout.LayoutParams p = column ? Ui.gap(c, i == 0 ? 0 : 8)
+                    : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1);
+            if (!column && i > 0) p.setMarginStart(Ui.dp(c, 8));
+            l.addView(all[i], p);
+        }
+        return l;
+    }
+
+    /** 名稱在上、輸入框在下，放大字體也不會擠。error 是 null 就不顯示。 */
+    static EditText field(LinearLayout to, String label, String value, boolean number, String error, Consumer<String> onChange) {
+        Context c = to.getContext();
+        TextView name = Ui.note(c, label);
+        to.addView(name, Ui.gap(c, 12));
+        EditText e = Ui.input(c, "", InputType.TYPE_CLASS_TEXT);
+        // 只換鍵盤、不換過濾器：數字鍵盤的過濾器會把貼上的逗號和全形數字吃掉
+        if (number) e.setRawInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        e.setText(value);
+        e.setContentDescription(label);
+        e.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                onChange.accept(s.toString());
+            }
+        });
+        to.addView(e, Ui.gap(c, 0));
+        error(to, error);
+        return e;
+    }
+
+    static void error(LinearLayout to, String error) {
+        if (error != null) to.addView(Ui.warn(to.getContext(), "⚠ " + error), Ui.gap(to.getContext(), 2));
+    }
+
+    /** 按下去跳出選單的一格。 */
+    static void choice(LinearLayout to, String label, String value, String[] options, String error, IntConsumer onPick) {
+        Activity c = (Activity) to.getContext();
+        to.addView(Ui.note(c, label), Ui.gap(c, 12));
+        View b = Ui.button(c, value + "　▾", false, () -> new AlertDialog.Builder(c).setTitle(label)
+                .setItems(options, (d, i) -> onPick.accept(i)).show());
+        b.setContentDescription(label + "：" + value);
+        to.addView(b, Ui.gap(c, 4));
+        error(to, error);
+    }
+}
