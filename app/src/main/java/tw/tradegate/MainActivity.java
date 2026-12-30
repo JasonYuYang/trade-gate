@@ -14,6 +14,9 @@ import java.time.ZoneId;
 
 /** 今天的總覽：每個幣一塊，寫結論和理由。 */
 public class MainActivity extends BaseActivity {
+    /** 小工具點某個幣時帶進來的代號，例如 SOLUSDT。 */
+    static final String EXTRA_SYMBOL = "symbol";
+
     private boolean asked;
 
     @Override

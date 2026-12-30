@@ -61,31 +61,53 @@ final class Updates {
             // 例如空間滿了寫不進去：保留舊資料，畫面會說資料已舊
             android.util.Log.w("trade-gate", "update failed", e);
         } finally {
-            app.busy.done(busyId);
+            done(app, busyId);
             redraw(c);
         }
     }
 
     /** 立刻更新：按 ↻、加入幣種、剛放上小工具。receiver 是正在處理的廣播，沒有就傳 null。 */
     static void now(Context context, BroadcastReceiver receiver) {
-        start(context, receiver, false);
+        start(context, receiver == null ? null : receiver.goAsync(), false);
+    }
+
+    /** 同上；廣播已經 goAsync() 過，做完由這裡 finish()。 */
+    static void nowWith(Context context, BroadcastReceiver.PendingResult pending) {
+        start(context, pending, false);
+    }
+
+    /** 空間滿了連「更新中」都記不下來：不顯示它就好，不能讓按 ↻ 變成閃退。 */
+    private static long begin(Context c) {
+        try {
+            return App.get(c).busyBegin();
+        } catch (RuntimeException e) {
+            android.util.Log.w("trade-gate", "cannot mark busy", e);
+            return 0;
+        }
+    }
+
+    private static void done(App app, long busyId) {
+        try {
+            app.busy.done(busyId);
+        } catch (RuntimeException e) {
+            android.util.Log.w("trade-gate", "cannot clear busy", e); // 過期後會自己變成更新失敗
+        }
     }
 
     /** 固定時間到了。沒網路時等有網路再跑。 */
     static void scheduled(Context context, BroadcastReceiver receiver) {
-        start(context, receiver, true);
+        start(context, receiver == null ? null : receiver.goAsync(), true);
     }
 
-    private static void start(Context context, BroadcastReceiver receiver, boolean waitForNetwork) {
+    private static void start(Context context, BroadcastReceiver.PendingResult pending, boolean waitForNetwork) {
         Context c = context.getApplicationContext();
-        long busyId = App.get(c).busyBegin();
-        BroadcastReceiver.PendingResult pending = receiver == null ? null : receiver.goAsync();
+        long busyId = begin(c);
         boolean direct = restricted(c) || !enqueue(c, busyId, waitForNetwork);
         new Thread(() -> {
             try {
                 redraw(c);
                 scheduleTimeout(c);
-                if (direct) runDirect(c, busyId, receiver == null ? Busy.LIMIT_MS - 5_000 : DIRECT_MS);
+                if (direct) runDirect(c, busyId, pending == null ? Busy.LIMIT_MS - 5_000 : DIRECT_MS);
             } finally {
                 if (pending != null) pending.finish();
             }
@@ -103,7 +125,7 @@ final class Updates {
         }
         if (t.isAlive()) {
             run.cancel();
-            App.get(c).busy.done(busyId);
+            done(App.get(c), busyId);
             redraw(c);
         }
     }
@@ -134,7 +156,7 @@ final class Updates {
     }
 
     static long busyId(Context c, PersistableBundle extras) {
-        return extras.containsKey(EXTRA_BUSY) ? extras.getLong(EXTRA_BUSY) : App.get(c).busyBegin();
+        return extras.containsKey(EXTRA_BUSY) ? extras.getLong(EXTRA_BUSY) : begin(c);
     }
 
     static long runMs() {

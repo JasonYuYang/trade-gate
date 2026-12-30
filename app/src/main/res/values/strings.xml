@@ -1,4 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">開單守門</string>
+
+    <!-- 小工具 -->
+    <string name="widget_medium">開單守門（中）</string>
+    <string name="widget_large">開單守門（大）</string>
+    <string name="widget_medium_about">今天哪些幣可開、要不要移止損</string>
+    <string name="widget_large_about">全部幣種，BTC、ETH 另外有短期和長期</string>
+    <string name="widget_loading">讀取中…</string>
+    <string name="refresh">更新</string>
+
+    <!-- 選小工具時的預覽，不是真的資料 -->
+    <string name="sample_status">範例</string>
+    <string name="sample_counts">可開 1・持倉 1・不開 6</string>
+    <string name="sample_btc">BTC</string>
+    <string name="sample_sol">SOL</string>
+    <string name="sample_bnb">BNB</string>
+    <string name="sample_move">今天把止損移到 63,250</string>
+    <string name="sample_open">可開</string>
+    <string name="sample_long">多</string>
+    <string name="sample_sol_why">突破 20 日高點</string>
+    <string name="sample_no">不開</string>
+    <string name="sample_bnb_why">在 200 日均線上，還沒突破高點</string>
+    <string name="sample_short_term">短期</string>
+    <string name="sample_short_why">這個幣已有持倉</string>
+    <string name="sample_long_term">長期</string>
+    <string name="sample_long_why">目標 12.5%（2/4 條線）</string>
+    <string name="sample_foot" formatted="false">持倉風險 0.5%／2%・下個數據 1/8 非農</string>
 </resources>
