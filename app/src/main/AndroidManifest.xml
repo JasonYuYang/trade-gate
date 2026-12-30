@@ -14,12 +14,15 @@
         android:label="@string/app_name"
         android:theme="@style/AppTheme">
 
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".JudgeActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".CoinsActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".HelpActivity" android:exported="false" />
 
         <receiver android:name=".EventReceiver" android:exported="false">
             <intent-filter>

@@ -41,6 +41,8 @@ public class BoardTest {
     /** 緩漲或緩跌、最後一天突破的幣。 */
     final Set<String> up = new TreeSet<>(), down = new TreeSet<>();
 
+    boolean freshH4;
+
     @Before
     public void setUp() {
         clock.now = NOW;
@@ -63,6 +65,8 @@ public class BoardTest {
             for (int i = 0; i < a.length(); i++) {
                 JSONArray k = a.getJSONArray(i);
                 double c = close(k.getLong(0), sign);
+                // 最後一根已收盤的 4 小時線再多走一點，才有短期突破
+                if (freshH4 && url.contains("interval=4h") && i == a.length() - 2) c *= 1 + sign * 0.008;
                 k.put(1, String.valueOf(c)).put(2, String.valueOf(c * 1.001)).put(3, String.valueOf(c * 0.999))
                         .put(4, String.valueOf(c));
             }
@@ -186,6 +190,19 @@ public class BoardTest {
         assertEquals(0.005, b.openRisk, 0);
         assertEquals(1, b.openCount());
         assertTrue(b.byUrgency().get(0).needsAction());
+    }
+
+    /** 中期和短期同一天都有訊號：短期不開，但不能說成「已有持倉」。 */
+    @Test
+    public void shortTermYieldsToMidWithoutClaimingAHolding() {
+        down.add("BTCUSDT");
+        freshH4 = true;
+        fake.override.put("/fapi/v1/ticker/price", new Http.Response(200, "{\"symbol\":\"BTCUSDT\",\"price\":\"96.6\"}"));
+        Board.Row r = board("BTCUSDT").rows.get(0);
+        assertEquals(Allocator.Outcome.OPEN, r.mid.slot.outcome);
+        assertEquals(Allocator.Outcome.ALREADY_HELD, r.shortTerm.slot.outcome);
+        assertFalse(r.held());
+        assertTrue(Words.reasons(r, r.shortTerm).contains("中期已有訊號，同一個幣不開第二筆"));
     }
 
     StopAdvice advice(Holding h) {
