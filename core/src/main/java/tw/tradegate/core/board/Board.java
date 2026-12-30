@@ -1,0 +1,299 @@
+package tw.tradegate.core.board;
+
+import tw.tradegate.core.Holding;
+import tw.tradegate.core.Settings;
+import tw.tradegate.core.data.Calendar;
+import tw.tradegate.core.data.CoinData;
+import tw.tradegate.core.data.Part;
+import tw.tradegate.core.data.Refresher;
+import tw.tradegate.core.data.Snapshot;
+import tw.tradegate.rules.Allocator;
+import tw.tradegate.rules.CoinCheck;
+import tw.tradegate.rules.DrawdownLines;
+import tw.tradegate.rules.Filters;
+import tw.tradegate.rules.Gate;
+import tw.tradegate.rules.Limits;
+import tw.tradegate.rules.LongTerm;
+import tw.tradegate.rules.Market;
+import tw.tradegate.rules.Strategy;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * 今天的看板：每個幣的結論、持倉的止損、額度。小工具和 App 都從這裡拿，兩邊的話才會一樣。
+ * 只算，不寫任何文字。
+ */
+public final class Board {
+    /** 帳本給的東西；還沒有帳本時用 none()。 */
+    public static final class Book {
+        public final List<Holding> holdings;
+        public final Allocator.Account account;
+        public final DrawdownLines.Level mid, shortTerm, longTerm;
+
+        public Book(List<Holding> holdings, Allocator.Account account, DrawdownLines.Level mid,
+                    DrawdownLines.Level shortTerm, DrawdownLines.Level longTerm) {
+            this.holdings = holdings;
+            this.account = account;
+            this.mid = mid;
+            this.shortTerm = shortTerm;
+            this.longTerm = longTerm;
+        }
+
+        public static Book none(Double equity) {
+            Allocator.Account a = new Allocator.Account();
+            a.equity = equity;
+            return new Book(List.of(), a, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL,
+                    DrawdownLines.Level.NORMAL);
+        }
+    }
+
+    public static final class Row {
+        public final CoinData coin;
+        public final CoinData.Block block;
+        public final CoinCheck.Result check;
+        public final Plan mid, shortTerm;
+        /** 這個幣的持倉和今天的止損；沒有是空的。 */
+        public final List<StopAdvice> stops;
+        /** 長期實際占比；沒填總資金或沒有價格是 null。 */
+        public final Double longShare;
+        /** 長期要不要調整；算不出來是 null。 */
+        public final LongTerm.Advice longAdvice;
+
+        Row(CoinData coin, CoinData.Block block, CoinCheck.Result check, Plan mid, Plan shortTerm,
+            List<StopAdvice> stops, Double longShare, LongTerm.Advice longAdvice) {
+            this.coin = coin;
+            this.block = block;
+            this.check = check;
+            this.mid = mid;
+            this.shortTerm = shortTerm;
+            this.stops = stops;
+            this.longShare = longShare;
+            this.longAdvice = longAdvice;
+        }
+
+        public String symbol() {
+            return coin.symbol;
+        }
+
+        public boolean held() {
+            return !stops.isEmpty();
+        }
+
+        /** 要使用者今天動手的持倉。 */
+        public boolean needsAction() {
+            for (StopAdvice s : stops) {
+                if (s.action == StopAdvice.Action.MOVE || s.action == StopAdvice.Action.EXIT_NOW
+                        || s.action == StopAdvice.Action.MAYBE_HIT) return true;
+            }
+            return false;
+        }
+
+        /** 中期和短期裡比較該先看的那個。 */
+        public Plan main() {
+            return shortTerm.verdict.compareTo(mid.verdict) < 0 ? shortTerm : mid;
+        }
+    }
+
+    public enum Freshness {
+        /** 從來沒有資料。 */
+        EMPTY,
+        /** 每個幣都有今天的日線判斷，或明確不能判斷的原因。 */
+        FRESH,
+        /** 最近一次更新失敗，或至少一個幣還停在舊資料。 */
+        STALE
+    }
+
+    public final long now;
+    /** 照觀察清單順序，也就是優先順序。 */
+    public final List<Row> rows;
+    public final Freshness freshness;
+    /** 最近一次更新沒成功（畫面上要說「更新失敗」）。 */
+    public final boolean lastRunFailed;
+    /** 畫面上的資料時間：最舊的那個幣的日線讀取時間；沒有是 0。 */
+    public final long dataAt;
+    /** 中、短期持倉風險合計（進場時的風險%）。 */
+    public final double openRisk;
+    /** 持倉筆數（含長期）。 */
+    public final int holdingCount;
+    public final Calendar.Event nextEvent;
+    /** null 表示行事曆未取得。 */
+    public final Boolean eventWithin24h;
+
+    private Board(long now, List<Row> rows, Freshness freshness, boolean lastRunFailed, long dataAt,
+                  double openRisk, int holdingCount, Calendar.Event nextEvent, Boolean eventWithin24h) {
+        this.now = now;
+        this.rows = rows;
+        this.freshness = freshness;
+        this.lastRunFailed = lastRunFailed;
+        this.dataAt = dataAt;
+        this.openRisk = openRisk;
+        this.holdingCount = holdingCount;
+        this.nextEvent = nextEvent;
+        this.eventWithin24h = eventWithin24h;
+    }
+
+    /** 小工具的順序：要動手的持倉 → 其他持倉 → 可開 → 其他。同一組照清單順序。 */
+    public List<Row> byUrgency() {
+        List<Row> out = new ArrayList<>();
+        for (int g = 0; g < 4; g++) for (Row r : rows) if (group(r) == g) out.add(r);
+        return out;
+    }
+
+    private static int group(Row r) {
+        if (r.needsAction()) return 0;
+        if (r.held()) return 1;
+        return r.main().canOpen() ? 2 : 3;
+    }
+
+    /** 沒有持倉的幣裡，主要結論是 v 的有幾個。 */
+    public int count(Plan.Verdict v) {
+        int n = 0;
+        for (Row r : rows) if (!r.held() && r.main().verdict == v) n++;
+        return n;
+    }
+
+    public int openCount() {
+        return count(Plan.Verdict.OPEN) + count(Plan.Verdict.HALF);
+    }
+
+    // ---- 計算 ----
+
+    /** 還沒分配額度的一筆。 */
+    private static final class Draft {
+        final Strategy strategy;
+        final CoinCheck.Signal signal;
+        Plan.Verdict verdict;
+        List<Limits.Block> blocks = List.of();
+        boolean priceMissing;
+        Double price;
+        double risk;
+        Allocator.Candidate candidate;
+        Allocator.Slot slot;
+
+        Draft(Strategy strategy, CoinCheck.Signal signal) {
+            this.strategy = strategy;
+            this.signal = signal;
+        }
+
+        Plan done() {
+            return new Plan(strategy, signal, verdict, blocks, priceMissing, price, risk, slot);
+        }
+    }
+
+    public static Board build(Snapshot snap, Settings settings, Book book) {
+        int n = snap.coins.size();
+        List<CoinCheck.Result> checks = new ArrayList<>();
+        List<Draft> drafts = new ArrayList<>();
+        List<Allocator.Candidate> candidates = new ArrayList<>();
+        for (CoinData c : snap.coins) {
+            CoinCheck.Input in = snap.input(c);
+            in.midDrawdown = book.mid;
+            in.shortDrawdown = book.shortTerm;
+            CoinCheck.Result r = CoinCheck.evaluate(in);
+            checks.add(r);
+            for (Draft d : new Draft[] {
+                    draft(Strategy.MID, r.mid, r.midReading == null ? Double.NaN : r.midReading.close, c, settings, r),
+                    draft(Strategy.SHORT, r.shortTerm, r.shortReading == null ? Double.NaN : r.shortReading.close, c, settings, r)}) {
+                drafts.add(d);
+                if (d.candidate != null) candidates.add(d.candidate);
+            }
+        }
+        for (Allocator.Slot s : Allocator.allocate(book.account, candidates)) {
+            for (Draft d : drafts) {
+                if (d.candidate != s.candidate) continue;
+                d.slot = s;
+                if (s.outcome != Allocator.Outcome.OPEN) d.verdict = Plan.Verdict.NO_OPEN;
+            }
+        }
+
+        List<Row> rows = new ArrayList<>();
+        boolean any = false, stale = false;
+        long oldest = 0;
+        for (int i = 0; i < n; i++) {
+            CoinData c = snap.coins.get(i);
+            CoinCheck.Result r = checks.get(i);
+            CoinData.Block block = c.block(snap.now);
+            List<StopAdvice> stops = new ArrayList<>();
+            double longValue = 0;
+            for (Holding h : book.holdings) {
+                if (!h.symbol.equals(c.symbol)) continue;
+                stops.add(StopAdvice.of(h, r, h.strategy == Strategy.MID ? c.daily.value : c.h4.value));
+                if (h.strategy == Strategy.LONG_TERM && c.price.value != null) longValue += h.qty * c.price.value;
+            }
+            Double share = null;
+            LongTerm.Advice advice = null;
+            if (r.longTerm != null && r.longTerm.target != null && settings.equity() != null && c.price.value != null) {
+                share = longValue / settings.equity();
+                advice = LongTerm.advise(share, r.longTerm.target);
+            }
+            rows.add(new Row(c, block, r, drafts.get(2 * i).done(), drafts.get(2 * i + 1).done(),
+                    Collections.unmodifiableList(stops), share, advice));
+            if (c.daily.value != null) {
+                any = true;
+                oldest = oldest == 0 ? c.daily.fetchedAt : Math.min(oldest, c.daily.fetchedAt);
+            }
+            boolean gone = block == CoinData.Block.NOT_LISTED || block == CoinData.Block.NOT_TRADING;
+            if (!gone && (block != CoinData.Block.NONE || r.dailyCloseAt == 0)) stale = true;
+        }
+        boolean failed = snap.lastRun != null && snap.lastRun.outcome != null
+                && snap.lastRun.outcome != Refresher.Outcome.DONE;
+        Freshness f = !any ? Freshness.EMPTY : stale || failed ? Freshness.STALE : Freshness.FRESH;
+        return new Board(snap.now, Collections.unmodifiableList(rows), f, failed, oldest, book.account.openRisk,
+                book.holdings.size(), snap.nextEvent, snap.eventWithin24h);
+    }
+
+    private static Draft draft(Strategy st, CoinCheck.Signal s, double signalClose, CoinData c, Settings set,
+                               CoinCheck.Result r) {
+        Draft d = new Draft(st, s);
+        switch (s.kind) {
+            case NO_DATA:
+                d.verdict = Plan.Verdict.NO_DATA;
+                return d;
+            case NOT_APPLICABLE:
+                d.verdict = Plan.Verdict.NOT_APPLICABLE;
+                return d;
+            case SIGNAL:
+                break;
+            default:
+                d.verdict = Plan.Verdict.NO_OPEN;
+                return d;
+        }
+        boolean halved = s.gate.decision == Gate.Decision.HALF;
+        d.risk = Limits.effectiveRisk(set.risk(), halved);
+        // 現價要是這根日線收盤之後讀到的，不然「有沒有離開太遠」沒有意義
+        Part<Double> price = s.market == Market.SPOT ? c.price : c.futuresPrice;
+        d.price = price.value != null && price.fetchedAt >= r.dailyCloseAt ? price.value : null;
+        d.priceMissing = d.price == null;
+        Limits.Input li = new Limits.Input();
+        li.strategy = st;
+        li.risk = set.risk();
+        li.rewardRisk = set.rewardRisk();
+        li.signalClose = signalClose;
+        li.stop = s.stop;
+        li.price = d.price;
+        d.blocks = Collections.unmodifiableList(Limits.check(li));
+        if (s.gate.decision == Gate.Decision.NO_OPEN || !d.blocks.isEmpty()) {
+            d.verdict = Plan.Verdict.NO_OPEN;
+            return d;
+        }
+        if (s.gate.decision == Gate.Decision.UNKNOWN || d.priceMissing) {
+            d.verdict = Plan.Verdict.UNKNOWN;
+            return d;
+        }
+        d.verdict = halved ? Plan.Verdict.HALF : Plan.Verdict.OPEN;
+        Filters f = (s.market == Market.SPOT ? c.filters : c.futuresFilters).value;
+        Allocator.Candidate a = new Allocator.Candidate();
+        a.symbol = c.symbol;
+        a.strategy = st;
+        a.market = s.market;
+        a.direction = s.direction;
+        a.risk = d.risk;
+        a.entry = d.price;
+        a.stop = s.stop;
+        a.filters = f;
+        d.candidate = a;
+        return d;
+    }
+}
