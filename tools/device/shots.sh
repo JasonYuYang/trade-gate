@@ -69,5 +69,38 @@ case $launcher in
 *) echo "App 還沒有可以開的畫面，只截桌面" ;;
 esac
 
-# 之後的階段在這裡加：放中、大尺寸小工具，切深淺色（cmd uimode night yes|no）、
-# 大字體（settings put system font_scale 1.3），以及過期、失敗狀態。
+alive() {
+    if ! "$adb" shell pidof "$package" >/dev/null || "$adb" logcat -d -b crash | grep -q "$package"; then
+        echo "App 當掉了（$1）" >&2
+        "$adb" logcat -d -b crash | tail -60 >&2
+        exit 1
+    fi
+}
+
+# 小工具：由系統真的放上來。WidgetHostActivity 沒有對外開放，要 root 才開得起來
+"$adb" shell appwidget grantbind --package "$package" --user 0
+widgets() {
+    "$adb" shell am force-stop "$package"
+    "$adb" shell am start -W -n "$package/.WidgetHostActivity" >/dev/null
+    sleep "${SETTLE:-5}"
+    shot "$1"
+    alive "$1"
+}
+widgets widgets-first
+sleep "${UPDATE_WAIT:-60}" # 等第一次更新跑完，或逾時變成「更新失敗」
+shot widgets-light
+"$adb" shell cmd uimode night yes >/dev/null
+widgets widgets-dark
+"$adb" shell settings put system font_scale 1.3
+widgets widgets-dark-large-font
+"$adb" shell cmd uimode night no >/dev/null
+"$adb" shell settings put system font_scale 1.0
+# 離線後按更新：要說「更新失敗」並留著舊資料的時間
+"$adb" shell svc wifi disable
+"$adb" shell svc data disable
+"$adb" shell am broadcast -a tw.tradegate.REFRESH -n "$package/.EventReceiver" >/dev/null
+sleep "${OFFLINE_WAIT:-30}"
+widgets widgets-offline
+"$adb" shell svc wifi enable
+"$adb" shell svc data enable
+"$adb" logcat -d -s trade-gate:* AppWidgetHostView:* >"$out/app.log"
