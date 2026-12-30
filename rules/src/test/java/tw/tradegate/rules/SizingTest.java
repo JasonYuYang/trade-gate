@@ -281,9 +281,16 @@ public class SizingTest {
         assertTrue(seen > 5_000);
     }
 
-    /** 風險% 小到不合理時也要算得完。 */
+    /** 單價低、數量級距很細，或風險% 小到不合理時，也要很快算完。 */
     @Test(timeout = 5000)
-    public void absurdlySmallRiskStillTerminates() {
+    public void requiredCapitalIsFoundQuickly() {
+        Sizing.Input fine = btc();
+        fine.market = Market.SPOT;
+        fine.equity = 5;
+        fine.entry = 0.0000114;
+        fine.stop = 0.0000084;
+        fine.filters = f("0.000001", "0.000001", "10");
+        assertTrue(Sizing.size(fine).requiredCapital > 10);
         for (double risk = 1e-6; risk > 1e-30; risk /= 3) {
             Sizing.Input in = btc();
             in.risk = risk;

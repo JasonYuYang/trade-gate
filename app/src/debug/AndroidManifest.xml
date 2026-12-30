@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- 只在 debug 版：模擬器截圖用，由系統真的把小工具放上來。沒有開放給其他 App -->
+        <activity android:name=".WidgetHostActivity" android:exported="false" />
+    </application>
+</manifest>
