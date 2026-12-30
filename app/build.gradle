@@ -87,9 +87,6 @@ def robolectricDeps = tasks.register('robolectricDeps') {
 tasks.withType(Test).configureEach {
     dependsOn robolectricDeps
     maxHeapSize = '2g'
-    // core 用 org.json 套件編譯，那裡的 JSONException 是 RuntimeException，Android 的不是；
-    // JVM 會因此拒絕載入 core 裡一次接多種例外的方法。手機上沒有這個檢查，所以只在測試關掉。
-    jvmArgs '-XX:+UnlockDiagnosticVMOptions', '-XX:-BytecodeVerificationRemote'
     systemProperty 'robolectric-deps.properties',
             layout.buildDirectory.file('robolectric/robolectric-deps.properties').get().asFile.absolutePath
     systemProperty 'robolectric.enabledSdks', enabledSdks

@@ -8,10 +8,18 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
+def localProps = new Properties()
+def localFile = rootProject.file('local.properties')
+if (localFile.exists()) localFile.withInputStream { localProps.load(it) }
+def sdkDir = localProps.getProperty('sdk.dir') ?: System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+if (sdkDir == null) throw new GradleException('找不到 Android SDK：請設 ANDROID_HOME，或在 local.properties 寫 sdk.dir')
+def androidJar = "$sdkDir/platforms/android-35/android.jar"
+
 dependencies {
     api project(':rules')
-    // 手機上由 Android 提供；這裡只在編譯和測試時用
-    compileOnly 'org.json:json:20240303'
+    // org.json 手機上由 Android 提供。編譯時要用 Android 的定義：
+    // JSONException 在 Android 是要宣告的例外，Maven 那份不是，用錯會在手機上驗證失敗。
+    compileOnly files(androidJar)
     testImplementation 'org.json:json:20240303'
     testImplementation 'junit:junit:4.13.2'
 }
