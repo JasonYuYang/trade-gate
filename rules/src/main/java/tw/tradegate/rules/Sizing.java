@@ -160,7 +160,10 @@ public final class Sizing {
         // 往上取整到 1 USDT；剛好卡在邊界時再加 1，保證照這個數字真的下得了
         Input probe = in.copy();
         probe.equity = Math.ceil(cap);
-        while (!placeable(probe, quantity(probe))) probe.equity += 1;
+        while (!placeable(probe, quantity(probe))) {
+            // 風險% 極小時本金會大到加 1 也不變，改加最小的一格，不然停不下來
+            probe.equity += Math.max(1, Math.ulp(probe.equity));
+        }
         return probe.equity;
     }
 }
