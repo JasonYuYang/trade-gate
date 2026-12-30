@@ -280,4 +280,14 @@ public class SizingTest {
         }
         assertTrue(seen > 5_000);
     }
+
+    /** 風險% 小到不合理時也要算得完。 */
+    @Test(timeout = 5000)
+    public void absurdlySmallRiskStillTerminates() {
+        for (double risk = 1e-6; risk > 1e-30; risk /= 3) {
+            Sizing.Input in = btc();
+            in.risk = risk;
+            assertTrue(Sizing.size(in).requiredCapital > in.equity);
+        }
+    }
 }
