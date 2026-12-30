@@ -35,9 +35,3 @@ tasks.withType(Test).configureEach {
         exceptionFormat 'full'
     }
 }
-
-// 假的幣安和假儲存給 app 的測試共用
-tasks.register('testJar', Jar) {
-    archiveClassifier = 'tests'
-    from sourceSets.test.output.classesDirs
-}
