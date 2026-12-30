@@ -30,7 +30,7 @@ def fetch(symbol, last_open_ms):
 def main():
     last = dt.datetime.strptime(sys.argv[1], "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
     last_ms = int(last.timestamp() * 1000)
-    for symbol in ("BTCUSDT", "ETHUSDT"):
+    for symbol in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "SUIUSDT", "XRPUSDT", "DOGEUSDT", "AVAXUSDT"):
         rows = fetch(symbol, last_ms)
         path = os.path.join(OUT, f"{symbol}-1d.csv")
         with open(path, "w", newline="") as f:
