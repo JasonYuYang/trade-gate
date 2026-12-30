@@ -17,6 +17,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          # 截圖測試要下載約 700 MB 的 Android 框架，存起來才不會每次重抓
+          cache: gradle
       - name: Second calculation matches the committed trade list
         run: python3 tools/reference/midterm_reference.py --check
       - name: Events file matches its generator
@@ -42,3 +44,4 @@ jobs:
             rules/build/reports/tests/
             core/build/reports/tests/
             app/build/reports/lint-results-debug.html
+            app/build/shots/
