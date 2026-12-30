@@ -40,12 +40,16 @@ def copyEvents = tasks.register('copyEvents', Copy) {
 }
 tasks.named('preBuild') { dependsOn copyEvents }
 
+evaluationDependsOn(':core')
+
 dependencies {
     // 只給測試用，不會進 APK。這台機器和一般 CI 工作都沒有 KVM，開不了夠快的模擬器；
     // Robolectric 用真的 Android 框架程式碼加原生 Skia 排版畫圖，才能在 JVM 裡截小工具和畫面、檢查截字。
     // 它的執行檔套件自帶 Noto Sans CJK，繁體中文不用另外裝字型。
     testImplementation 'org.robolectric:robolectric:4.17'
     testImplementation 'junit:junit:4.13.2'
+    // 假的幣安和假儲存，和 core 的測試共用
+    testImplementation files(project(':core').tasks.named('testJar'))
 }
 
 // 各版本的 Android 框架（每個約 150–200 MB）。版本號跟著 Robolectric 走，升級時要一起改。

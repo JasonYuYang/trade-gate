@@ -285,4 +285,56 @@ public class TransferTest {
         }
         for (String s : new String[] {"", " ", "a=1", "正常", "'=1"}) assertEquals(s, LedgerCsv.safe(s));
     }
+
+    /** 匯入的檔案不能有未來的時間；差 5 分鐘以內當成時鐘誤差。自己的存檔不受影響。 */
+    @Test
+    public void importRejectsFutureTimes() {
+        L a = new L();
+        String stopped = a.ledger.open(mid("SOLUSDT")).id;
+        a.ledger.moveStop(stopped, d("80"), T0 + HOUR); // 往不利方向移：同時有止損時間和違規時間
+        a.ledger.close(stopped, d("95"), T0 + 2 * HOUR, Trade.ExitReason.MANUAL);
+        JSONObject good = new JSONObject(a.ledger.exportJson(null));
+        good.put("resets", new JSONArray().put(new JSONObject().put("strategy", "MID").put("at", T0 + 2 * HOUR)
+                .put("drawdown", "0.3").put("lossStreak", 1).put("trades", new JSONArray().put(stopped))));
+        long[] skews = {Ledger.IMPORT_SKEW_MS, Ledger.IMPORT_SKEW_MS + 1};
+        for (long skew : skews) {
+            List<Consumer<JSONObject>> edits = List.of(
+                    o -> o.getJSONArray("trades").getJSONObject(0).getJSONArray("violations").getJSONObject(0)
+                            .put("at", T0 + 3 * HOUR + skew),
+                    o -> o.getJSONArray("trades").getJSONObject(0).getJSONArray("stops").getJSONObject(1)
+                            .put("at", T0 + 3 * HOUR + skew),
+                    o -> o.getJSONArray("trades").getJSONObject(0).put("closedAt", T0 + 3 * HOUR + skew),
+                    o -> o.getJSONArray("resets").getJSONObject(0).put("at", T0 + 3 * HOUR + skew));
+            for (Consumer<JSONObject> edit : edits) {
+                JSONObject o = new JSONObject(good.toString());
+                edit.accept(o);
+                L b = new L();
+                b.clock.now = T0 + 3 * HOUR;
+                if (skew == Ledger.IMPORT_SKEW_MS) {
+                    assertEquals(1, b.ledger.previewImport(o.toString()).added);
+                    assertEquals(1, b.ledger.importJson(o.toString()).added);
+                } else {
+                    rejects(Code.BAD_TIME, () -> b.ledger.previewImport(o.toString()));
+                    rejects(Code.BAD_TIME, () -> b.ledger.importJson(o.toString()));
+                    assertTrue(b.ledger.trades().isEmpty());
+                }
+            }
+        }
+        // 進場時間（沒有其他時間的長期單）
+        L c = new L();
+        c.ledger.open(longTerm("BTCUSDT"));
+        String text = c.ledger.exportJson(null);
+        c.clock.now = T0 - Ledger.IMPORT_SKEW_MS - 1;
+        rejects(Code.BAD_TIME, () -> new Ledger(new tw.tradegate.core.Fakes.MemoryKv(), c.clock).importJson(text));
+        // 手機時鐘往回調：自己的帳本照樣讀得到，不會被當成壞掉
+        assertEquals(1, c.ledger.trades().size());
+        assertTrue(c.ledger.brokenBackups().isEmpty());
+    }
+
+    @Test
+    public void deeplyNestedFileIsRejectedNotFatal() {
+        StringBuilder b = new StringBuilder("{\"format\":");
+        for (int i = 0; i < 1_000_000; i++) b.append('[');
+        rejects(Code.BAD_FILE, () -> new L().ledger.previewImport(b.toString()));
+    }
 }

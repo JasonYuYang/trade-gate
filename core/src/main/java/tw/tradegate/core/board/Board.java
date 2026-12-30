@@ -31,9 +31,17 @@ public final class Board {
         public final List<Holding> holdings;
         public final Allocator.Account account;
         public final DrawdownLines.Level mid, shortTerm, longTerm;
+        /** false 表示帳本讀不到：其他欄位是空的，但不代表真的沒有持倉。 */
+        public final boolean readable;
 
         public Book(List<Holding> holdings, Allocator.Account account, DrawdownLines.Level mid,
                     DrawdownLines.Level shortTerm, DrawdownLines.Level longTerm) {
+            this(holdings, account, mid, shortTerm, longTerm, true);
+        }
+
+        private Book(List<Holding> holdings, Allocator.Account account, DrawdownLines.Level mid,
+                     DrawdownLines.Level shortTerm, DrawdownLines.Level longTerm, boolean readable) {
+            this.readable = readable;
             this.holdings = holdings;
             this.account = account;
             this.mid = mid;
@@ -42,10 +50,19 @@ public final class Board {
         }
 
         public static Book none(Double equity) {
+            return empty(equity, true);
+        }
+
+        /** 帳本讀不到：原本可以開的都變成「無法判斷」。 */
+        public static Book unreadable(Double equity) {
+            return empty(equity, false);
+        }
+
+        private static Book empty(Double equity, boolean readable) {
             Allocator.Account a = new Allocator.Account();
             a.equity = equity;
             return new Book(List.of(), a, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL,
-                    DrawdownLines.Level.NORMAL);
+                    DrawdownLines.Level.NORMAL, readable);
         }
     }
 
@@ -115,6 +132,8 @@ public final class Board {
     public final long dataAt;
     /** 中、短期持倉風險合計（進場時的風險%）。 */
     public final double openRisk;
+    /** false 時持倉和風險都是未知，不是 0。 */
+    public final boolean ledgerReadable;
     /** 持倉筆數（含長期）。 */
     public final int holdingCount;
     public final Calendar.Event nextEvent;
@@ -122,13 +141,15 @@ public final class Board {
     public final Boolean eventWithin24h;
 
     private Board(long now, List<Row> rows, Freshness freshness, boolean lastRunFailed, long dataAt,
-                  double openRisk, int holdingCount, Calendar.Event nextEvent, Boolean eventWithin24h) {
+                  double openRisk, boolean ledgerReadable, int holdingCount, Calendar.Event nextEvent,
+                  Boolean eventWithin24h) {
         this.now = now;
         this.rows = rows;
         this.freshness = freshness;
         this.lastRunFailed = lastRunFailed;
         this.dataAt = dataAt;
         this.openRisk = openRisk;
+        this.ledgerReadable = ledgerReadable;
         this.holdingCount = holdingCount;
         this.nextEvent = nextEvent;
         this.eventWithin24h = eventWithin24h;
@@ -166,7 +187,7 @@ public final class Board {
         final CoinCheck.Signal signal;
         Plan.Verdict verdict;
         List<Limits.Block> blocks = List.of();
-        boolean priceMissing;
+        boolean priceMissing, ledgerMissing;
         Double price;
         double risk;
         Allocator.Candidate candidate;
@@ -178,7 +199,7 @@ public final class Board {
         }
 
         Plan done() {
-            return new Plan(strategy, signal, verdict, blocks, priceMissing, price, risk, slot);
+            return new Plan(strategy, signal, verdict, blocks, priceMissing, ledgerMissing, price, risk, slot);
         }
     }
 
@@ -194,8 +215,8 @@ public final class Board {
             CoinCheck.Result r = CoinCheck.evaluate(in);
             checks.add(r);
             for (Draft d : new Draft[] {
-                    draft(Strategy.MID, r.mid, r.midReading == null ? Double.NaN : r.midReading.close, c, settings, r),
-                    draft(Strategy.SHORT, r.shortTerm, r.shortReading == null ? Double.NaN : r.shortReading.close, c, settings, r)}) {
+                    draft(Strategy.MID, r.mid, r.midReading == null ? Double.NaN : r.midReading.close, c, settings, r, book.readable),
+                    draft(Strategy.SHORT, r.shortTerm, r.shortReading == null ? Double.NaN : r.shortReading.close, c, settings, r, book.readable)}) {
                 drafts.add(d);
                 if (d.candidate != null) candidates.add(d.candidate);
             }
@@ -224,7 +245,7 @@ public final class Board {
             }
             Double share = null;
             LongTerm.Advice advice = null;
-            if (r.longTerm != null && r.longTerm.target != null && settings.equity() != null && c.price.value != null) {
+            if (book.readable && r.longTerm != null && r.longTerm.target != null && settings.equity() != null && c.price.value != null) {
                 share = longValue / settings.equity();
                 advice = LongTerm.advise(share, r.longTerm.target);
             }
@@ -241,11 +262,11 @@ public final class Board {
                 && snap.lastRun.outcome != Refresher.Outcome.DONE;
         Freshness f = !any ? Freshness.EMPTY : stale || failed ? Freshness.STALE : Freshness.FRESH;
         return new Board(snap.now, Collections.unmodifiableList(rows), f, failed, oldest, book.account.openRisk,
-                book.holdings.size(), snap.nextEvent, snap.eventWithin24h);
+                book.readable, book.holdings.size(), snap.nextEvent, snap.eventWithin24h);
     }
 
     private static Draft draft(Strategy st, CoinCheck.Signal s, double signalClose, CoinData c, Settings set,
-                               CoinCheck.Result r) {
+                               CoinCheck.Result r, boolean ledgerReadable) {
         Draft d = new Draft(st, s);
         switch (s.kind) {
             case NO_DATA:
@@ -278,7 +299,8 @@ public final class Board {
             d.verdict = Plan.Verdict.NO_OPEN;
             return d;
         }
-        if (s.gate.decision == Gate.Decision.UNKNOWN || d.priceMissing) {
+        d.ledgerMissing = !ledgerReadable;
+        if (s.gate.decision == Gate.Decision.UNKNOWN || d.priceMissing || d.ledgerMissing) {
             d.verdict = Plan.Verdict.UNKNOWN;
             return d;
         }

@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -32,9 +33,11 @@ import java.util.UUID;
  * - 分批出場不支援，一筆就是全進全出。
  */
 public final class Ledger {
-    static final String KEY = "ledger", BACKUP_KEY = "ledger.broken";
+    static final String KEY = "ledger", BACKUP_KEY = "ledger.broken", ACK_KEY = "ledger.ack";
     /** 西元 2100 年，擋掉把秒或微秒當毫秒之類的時間。 */
     static final long MAX_TIME = 4_102_444_800_000L;
+    /** 匯入時容許別支手機的時鐘快這麼多。 */
+    static final long IMPORT_SKEW_MS = 5 * 60_000L;
     private static final double EPS = 1e-12;
     /** 同一個程序裡的所有 Ledger 共用，讀、改、寫要一次做完。 */
     private static final Object LOCK = new Object();
@@ -110,40 +113,49 @@ public final class Ledger {
     public Trade open(OpenRequest q) {
         synchronized (LOCK) {
             Book b = load();
-            Trade.Fields f = new Trade.Fields();
-            f.symbol = symbol(q.symbol);
-            f.strategy = need(q.strategy, "strategy");
-            f.direction = need(q.direction, "direction");
-            f.market = Market.of(f.strategy, f.symbol, f.direction);
-            if (f.market == null || (q.market != null && q.market != f.market)) {
-                throw new LedgerException(Code.MARKET_NOT_ALLOWED, f.strategy + " " + f.symbol + " " + f.direction);
-            }
-            f.entry = Decimals.positive(q.entry, "entry");
-            f.qty = Decimals.positive(q.qty, "qty");
-            f.equity = Decimals.positive(q.equity, "equity");
-            f.costRate = Decimals.positive(BigDecimal.valueOf(f.market.cost()), "cost");
-            f.openedAt = past(q.openedAt, 1);
-            f.note = q.note == null ? "" : q.note;
-            f.id = UUID.randomUUID().toString();
-            boolean longTerm = f.strategy == Strategy.LONG_TERM;
-            if (longTerm) {
-                if (q.stop != null) throw new LedgerException(Code.STOP_NOT_APPLICABLE, "long term has no stop");
-            } else {
-                BigDecimal stop = Decimals.positive(q.stop, "stop");
-                if (wrongSide(f.direction, f.entry, stop)) throw new LedgerException(Code.STOP_WRONG_SIDE, "stop");
-                f.stops.add(new Trade.StopMove(stop, f.openedAt));
-                f.risk = Decimals.positive(Limits.effectiveRisk(q.risk, q.gate == Gate.Decision.HALF), "risk");
-                if (q.risk > 1) throw new LedgerException(Code.BAD_NUMBER, "risk");
-                f.rewardRisk = Decimals.positive(need(q.rewardRisk, "rewardRisk"), "rewardRisk");
-            }
-            Trade t = new Trade(f);
-            if (b.coinTaken(t)) throw new LedgerException(Code.ALREADY_OPEN, t.symbol);
-            for (Violation.Kind k : breaches(q, t, account(b, null))) f.violations.add(new Violation(k, f.openedAt));
-            t = new Trade(f);
+            Trade t = draft(b, q);
             b.trades.add(t);
             save(b);
             return t;
         }
+    }
+
+    /** 只檢查、不寫入：回傳的 violations 就是現在記下去會有的違規。不能記的一樣丟例外。 */
+    public Trade previewOpen(OpenRequest q) {
+        return draft(load(), q);
+    }
+
+    private Trade draft(Book b, OpenRequest q) {
+        Trade.Fields f = new Trade.Fields();
+        f.symbol = symbol(q.symbol);
+        f.strategy = need(q.strategy, "strategy");
+        f.direction = need(q.direction, "direction");
+        f.market = Market.of(f.strategy, f.symbol, f.direction);
+        if (f.market == null || (q.market != null && q.market != f.market)) {
+            throw new LedgerException(Code.MARKET_NOT_ALLOWED, f.strategy + " " + f.symbol + " " + f.direction);
+        }
+        f.entry = Decimals.positive(q.entry, "entry");
+        f.qty = Decimals.positive(q.qty, "qty");
+        f.equity = Decimals.positive(q.equity, "equity");
+        f.costRate = Decimals.positive(BigDecimal.valueOf(f.market.cost()), "cost");
+        f.openedAt = past(q.openedAt, 1);
+        f.note = q.note == null ? "" : q.note;
+        f.id = UUID.randomUUID().toString();
+        boolean longTerm = f.strategy == Strategy.LONG_TERM;
+        if (longTerm) {
+            if (q.stop != null) throw new LedgerException(Code.STOP_NOT_APPLICABLE, "long term has no stop");
+        } else {
+            BigDecimal stop = Decimals.positive(q.stop, "stop");
+            if (wrongSide(f.direction, f.entry, stop)) throw new LedgerException(Code.STOP_WRONG_SIDE, "stop");
+            f.stops.add(new Trade.StopMove(stop, f.openedAt));
+            f.risk = Decimals.positive(Limits.effectiveRisk(q.risk, q.gate == Gate.Decision.HALF), "risk");
+            if (q.risk > 1) throw new LedgerException(Code.BAD_NUMBER, "risk");
+            f.rewardRisk = Decimals.positive(need(q.rewardRisk, "rewardRisk"), "rewardRisk");
+        }
+        Trade t = new Trade(f);
+        if (b.coinTaken(t)) throw new LedgerException(Code.ALREADY_OPEN, t.symbol);
+        for (Violation.Kind k : breaches(q, t, account(b, null))) f.violations.add(new Violation(k, f.openedAt));
+        return new Trade(f);
     }
 
     private static List<Violation.Kind> breaches(OpenRequest q, Trade t, Allocator.Account before) {
@@ -204,7 +216,9 @@ public final class Ledger {
             if (stop.equals(t.currentStop())) throw new LedgerException(Code.STOP_UNCHANGED, "stop");
             Trade.Fields f = t.edit();
             f.stops.add(new Trade.StopMove(stop, at));
-            if (worse(t.direction, stop, t.currentStop())) f.violations.add(new Violation(Violation.Kind.STOP_WIDENED, at));
+            if (t.widens(stop)) f.violations.add(new Violation(Violation.Kind.STOP_WIDENED, at));
+            // 補登以前就移好的止損：先拿掉「沒有移」，StopDuty 會用新的止損重新檢查，還是不夠就再記回來
+            else f.violations.removeIf(v -> v.kind == Violation.Kind.STOP_NOT_MOVED && v.at >= at);
             return replace(b, i, f);
         }
     }
@@ -245,6 +259,8 @@ public final class Ledger {
             f.exit = Decimals.positive(price, "exit");
             f.closedAt = past(at, f.openedAt);
             f.exitReason = need(reason, "reason");
+            // 補登較早的出場：那之後就沒有止損要移了
+            f.violations.removeIf(v -> v.kind == Violation.Kind.STOP_NOT_MOVED && v.at >= at);
             return replace(b, i, f);
         }
     }
@@ -285,7 +301,7 @@ public final class Ledger {
         Book b = load();
         b.backups.clear();
         b.watchlist = watchlist;
-        return LedgerJson.write(b).put("rulesVersion", RuleConfig.VERSION).put("exportedAt", clock.now()).toString();
+        return LedgerJson.text(b, Map.of("rulesVersion", RuleConfig.VERSION, "exportedAt", clock.now()));
     }
 
     /** 內含 BOM，寫檔時用 UTF-8 即可。 */
@@ -295,18 +311,39 @@ public final class Ledger {
 
     /** 只檢查、不寫入，給使用者按確定之前看。不合格的檔案一樣會丟例外。 */
     public ImportReport previewImport(String json) {
-        return merge(load(), LedgerJson.read(json));
+        return merge(load(), incoming(json));
     }
 
     /** 檔案有任何一處不合格就整份不收。照編號合併；衝突的保留手機上的並回報。 */
     public ImportReport importJson(String json) {
-        Book in = LedgerJson.read(json);
+        Book in = incoming(json);
         synchronized (LOCK) {
             Book b = load();
             ImportReport r = merge(b, in);
             save(b);
             return r;
         }
+    }
+
+    /**
+     * 別處來的檔案不能有未來的時間：那種單排序永遠在最後，也沒辦法正常出場。
+     * 自己的存檔不檢查，不然手機時鐘往回調一次，整份帳本就會被當成壞掉。
+     */
+    private Book incoming(String json) {
+        Book in = LedgerJson.read(json);
+        long latest = clock.now() + IMPORT_SKEW_MS;
+        for (Trade t : in.trades) {
+            notAfter(t.openedAt, latest);
+            for (Trade.StopMove m : t.stops) notAfter(m.at, latest);
+            for (Violation v : t.violations) notAfter(v.at, latest);
+            if (t.closedAt != null) notAfter(t.closedAt, latest);
+        }
+        for (HaltReset r : in.resets) notAfter(r.at, latest);
+        return in;
+    }
+
+    private static void notAfter(long at, long latest) {
+        if (at > latest) throw new LedgerException(Code.BAD_TIME, "file has a future time " + at);
     }
 
     private static ImportReport merge(Book b, Book in) {
@@ -346,6 +383,20 @@ public final class Ledger {
         return Collections.unmodifiableList(load().backups);
     }
 
+    /**
+     * 存檔壞掉後換成了空的帳本，而使用者還沒確認過。這時「沒有持倉」不是真的，不能拿來判斷額度。
+     */
+    public boolean lossUnconfirmed() {
+        List<String> all = brokenBackups();
+        return !all.isEmpty() && !all.get(all.size() - 1).equals(kv.get(ACK_KEY));
+    }
+
+    /** 使用者看過了，接受用目前的帳本繼續。備份不會刪；之後又壞一次會再問。 */
+    public void confirmLoss() {
+        List<String> all = brokenBackups();
+        if (!all.isEmpty()) kv.put(ACK_KEY, all.get(all.size() - 1));
+    }
+
     /** 壞掉的原文，讓使用者可以複製出去。 */
     public String brokenText(String key) {
         return key.startsWith(BACKUP_KEY) ? kv.get(key) : null;
@@ -379,7 +430,7 @@ public final class Ledger {
     }
 
     private void save(Book b) {
-        String text = LedgerJson.write(b).toString();
+        String text = LedgerJson.text(b, Map.of());
         // 先確定讀得回來才寫：寫進一份讀不懂的帳本，下次開啟就會被當成壞掉
         LedgerJson.read(text);
         kv.put(KEY, text);
@@ -428,7 +479,7 @@ public final class Ledger {
     }
 
     /** a 比 b 不利：做多時比較低，做空時比較高。 */
-    private static boolean worse(Direction dir, BigDecimal a, BigDecimal b) {
+    static boolean worse(Direction dir, BigDecimal a, BigDecimal b) {
         return dir == Direction.LONG ? a.compareTo(b) < 0 : a.compareTo(b) > 0;
     }
 }

@@ -1,0 +1,489 @@
+package tw.tradegate;
+
+import static org.junit.Assert.*;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
+
+import tw.tradegate.core.Fakes;
+import tw.tradegate.core.Http;
+import tw.tradegate.core.board.Board;
+import tw.tradegate.core.board.Plan;
+import tw.tradegate.core.data.CoinStore;
+import tw.tradegate.core.data.FakeBinance;
+import tw.tradegate.core.data.Refresher;
+import tw.tradegate.core.ledger.Ledger;
+import tw.tradegate.core.ledger.OpenRequest;
+import tw.tradegate.core.ledger.Trade;
+import tw.tradegate.core.ledger.Violation;
+import tw.tradegate.rules.Direction;
+import tw.tradegate.rules.DrawdownLines;
+import tw.tradegate.rules.Gate;
+import tw.tradegate.rules.Strategy;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+
+/** 帳本頁：畫出來看有沒有截字，並真的按過一輪。圖在 app/build/shots。 */
+@RunWith(RobolectricTestRunner.class)
+public class LedgerPagesTest {
+    static final long NOW = Instant.parse("2026-12-30T00:02:00Z").toEpochMilli(), DAY = FakeBinance.DAY;
+    static final long LAST = Math.floorDiv(NOW, DAY) * DAY - DAY;
+
+    final Fakes.MemoryKv kv = new Fakes.MemoryKv();
+    final Fakes.FakeClock clock = new Fakes.FakeClock();
+    App app;
+
+    @Before
+    public void setUp() {
+        clock.now = NOW;
+        FakeBinance fake = new FakeBinance(clock);
+        fake.prices.put("SOLUSDT", "103");
+        // SOL 緩漲、最後一天突破；其他是平的
+        Http http = url -> {
+            Http.Response r = fake.get(url);
+            if (r.code != 200 || !url.contains("/klines") || !url.contains("SOLUSDT")) return r;
+            try {
+                JSONArray a = new JSONArray(r.body);
+                for (int i = 0; i < a.length(); i++) {
+                    JSONArray k = a.getJSONArray(i);
+                    long open = k.getLong(0);
+                    double c = 100 * Math.pow(1.001, (open - LAST) / (double) DAY) * (open >= LAST ? 1.03 : 1);
+                    k.put(1, "" + c).put(2, "" + c * 1.001).put(3, "" + c * 0.999).put(4, "" + c);
+                }
+                return new Http.Response(200, a.toString());
+            } catch (org.json.JSONException e) {
+                throw new AssertionError(e);
+            }
+        };
+        app = new App(kv, clock, http, null, 1);
+        App.replace(app);
+        app.settings.setEquity(10_000.0);
+        new Refresher(app.store, app.calendar, http, clock).refresh(app.watchlist().symbols(), NOW + 300_000, new CoinStore.Run());
+    }
+
+    @After
+    public void tearDown() {
+        App.replace(null);
+    }
+
+    private static OpenRequest request(String symbol, long at) {
+        OpenRequest q = new OpenRequest();
+        q.symbol = symbol;
+        q.strategy = Strategy.MID;
+        q.direction = Direction.LONG;
+        q.entry = new BigDecimal("98.5");
+        q.stop = new BigDecimal("90.25");
+        q.qty = new BigDecimal("5");
+        q.equity = new BigDecimal("10000");
+        q.risk = 0.005;
+        q.rewardRisk = 3.0;
+        q.gate = Gate.Decision.OPEN;
+        q.openedAt = at;
+        return q;
+    }
+
+    private Trade closed(String symbol, long at, String exit) {
+        Ledger l = app.ledger();
+        Trade t = l.open(request(symbol, at));
+        return l.close(t.id, new BigDecimal(exit), at + DAY / 2, Trade.ExitReason.STOP_HIT);
+    }
+
+    private void holdings() {
+        closed("AVAXUSDT", NOW - 40 * DAY, "120");
+        Trade t = closed("PEPEUSDT", NOW - 30 * DAY, "90"); // 已經不在觀察清單
+        app.ledger().setNote(t.id, "開盤前就掛好止損，照規則出場。");
+        app.ledger().open(request("SOLUSDT", NOW - 2 * DAY));
+        OpenRequest q = request("BTCUSDT", NOW - 3 * DAY);
+        q.strategy = Strategy.LONG_TERM;
+        q.stop = null;
+        q.qty = new BigDecimal("12.5");
+        app.ledger().open(q);
+        q = request("ETHUSDT", NOW - DAY);
+        q.gate = Gate.Decision.NO_OPEN;
+        q.rewardRisk = 8.0;
+        app.ledger().open(q);
+    }
+
+    private void halt() {
+        for (int i = 0; i < 20; i++) closed("XRPUSDT", NOW - (60 - i) * DAY, "90");
+    }
+
+    // ---- 等背景讀完 ----
+
+    private static void until(BooleanSupplier ok) {
+        long end = System.nanoTime() + 20_000_000_000L;
+        while (true) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            if (ok.getAsBoolean()) return;
+            assertTrue("等太久", System.nanoTime() < end);
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        }
+    }
+
+    private static List<TextView> texts(View v, List<TextView> out) {
+        if (v instanceof TextView) out.add((TextView) v);
+        else if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) texts(((ViewGroup) v).getChildAt(i), out);
+        return out;
+    }
+
+    private static TextView find(Activity a, String text) {
+        for (TextView t : texts(a.getWindow().getDecorView(), new ArrayList<>())) if (t.getText().toString().contains(text)) return t;
+        return null;
+    }
+
+    private static void waitFor(Activity a, String text) {
+        until(() -> find(a, text) != null);
+    }
+
+    private static void tap(Activity a, String text) {
+        waitFor(a, text);
+        find(a, text).performClick();
+    }
+
+    private static EditText field(Activity a, String label) {
+        for (TextView t : texts(a.getWindow().getDecorView(), new ArrayList<>())) {
+            if (t instanceof EditText && label.contentEquals(t.getContentDescription())) return (EditText) t;
+        }
+        throw new AssertionError(label);
+    }
+
+    private static <A extends Activity> void shots(String name, Class<A> type, Intent intent, String ready, java.util.function.Consumer<A> more) {
+        List<String> problems = new ArrayList<>();
+        for (float scale : new float[] {1f, 2f}) {
+            for (boolean night : new boolean[] {false, true}) {
+                Shots s = Shots.activity(name + (night ? "-night" : "-day") + "-" + (int) scale, type, intent, 360, 760, night, scale, a -> {
+                    waitFor(a, ready);
+                    if (more != null) more.accept(a);
+                });
+                for (String p : s.problems) problems.add(s.png.getName() + " " + p);
+                for (TextView t : texts(s.root, new ArrayList<>())) {
+                    if (t.isClickable() && t.getHeight() < 96) problems.add("按鈕不到 48dp：" + t.getText());
+                }
+            }
+        }
+        assertEquals(List.of(), problems);
+    }
+
+    private static Context context() {
+        return RuntimeEnvironment.getApplication();
+    }
+
+    // ---- 截圖 ----
+
+    @Test
+    public void emptyLedger() {
+        shots("ledger-empty", LedgerActivity.class, null, "還沒有單", null);
+    }
+
+    @Test
+    public void ledgerWithHoldings() {
+        holdings();
+        shots("ledger-holdings", LedgerActivity.class, null, "今天把止損移到", a -> {
+            assertNotNull(find(a, "PEPE"));
+            assertNotNull(find(a, "違規：盈虧比高於 5"));
+            assertNotNull(find(a, "前沒移，會記成違規"));
+        });
+    }
+
+    @Test
+    public void ledgerAtHalt() {
+        halt();
+        shots("ledger-halt", LedgerActivity.class, null, "中期停手", null);
+    }
+
+    @Test
+    public void ledgerAfterBrokenStorage() {
+        kv.put("ledger", "garbage");
+        shots("ledger-broken", LedgerActivity.class, null, "帳本存檔壞掉了", null);
+        shots("transfer-broken", TransferActivity.class, null, "匯出第 1 份原文", null);
+    }
+
+    @Test
+    public void newTradeFromPlan() {
+        shots("trade-plan", TradeActivity.class, TradeActivity.newTrade(context(), "SOLUSDT", Strategy.MID), "照這些數字算：", null);
+    }
+
+    @Test
+    public void newTradeWithViolationAndErrors() {
+        shots("trade-manual", TradeActivity.class, new Intent(), "選一個", a -> {
+            field(a, "數量").setText("0,5");
+            tap(a, "記下來");
+            waitFor(a, "上面有欄位要改");
+        });
+        shots("trade-violation", TradeActivity.class, TradeActivity.newTrade(context(), "XRPUSDT", Strategy.MID), "進場價", a -> {
+            field(a, "進場價（USDT）").setText("100");
+            field(a, "止損價（USDT）").setText("95");
+            field(a, "數量").setText("20");
+            tap(a, "記下來");
+            waitFor(a, "這筆會記成違規");
+        });
+        assertTrue("只是看，還沒存", app.ledger().trades().isEmpty());
+    }
+
+    @Test
+    public void moveCloseAndNotePages() {
+        holdings();
+        String sol = app.ledger().holdings().get(0).id;
+        shots("trade-move", TradeActivity.class, TradeActivity.on(context(), TradeActivity.MOVE, sol), "新的止損價", null);
+        shots("trade-close", TradeActivity.class, TradeActivity.on(context(), TradeActivity.CLOSE, sol), "出場價", a -> {
+            field(a, "出場價（USDT）").setText("120");
+            tap(a, "看結果");
+            waitFor(a, "確定出場");
+        });
+        shots("trade-note", TradeActivity.class, TradeActivity.on(context(), TradeActivity.NOTE, sol), "記下來", null);
+    }
+
+    // ---- 真的按一輪 ----
+
+    @Test
+    public void typedTextSurvivesRotationAndSavesOnce() {
+        try (ActivityController<TradeActivity> c = Robolectric.buildActivity(TradeActivity.class,
+                TradeActivity.newTrade(context(), "SOLUSDT", Strategy.MID)).setup()) {
+            waitFor(c.get(), "照這些數字算：");
+            field(c.get(), "進場價（USDT）").setText("１０３．１");
+            field(c.get(), "備註（可不填）").setText("打到一半");
+            c.recreate();
+            TradeActivity a = c.get();
+            waitFor(a, "照這些數字算：");
+            assertEquals("１０３．１", field(a, "進場價（USDT）").getText().toString());
+            assertEquals("打到一半", field(a, "備註（可不填）").getText().toString());
+            tap(a, "帶入算出的數量");
+            a.save();
+            a.save(); // 連按兩下
+            waitFor(a, "已記下。SOL 的止損是");
+        }
+        List<Trade> all = app.ledger().trades();
+        assertEquals(1, all.size());
+        assertEquals(new BigDecimal("103.1"), all.get(0).entry);
+        assertEquals("打到一半", all.get(0).note);
+        assertEquals(List.of(), all.get(0).violations);
+        // 看板馬上知道這個幣有持倉
+        assertEquals(1, app.board().holdingCount);
+        assertEquals(0, app.board().openCount());
+    }
+
+    @Test
+    public void violationNeedsASecondTapThenSaves() {
+        try (ActivityController<TradeActivity> c = Robolectric.buildActivity(TradeActivity.class,
+                TradeActivity.newTrade(context(), "XRPUSDT", Strategy.MID)).setup()) {
+            TradeActivity a = c.get();
+            waitFor(a, "進場價");
+            field(a, "進場價（USDT）").setText("100");
+            field(a, "止損價（USDT）").setText("95");
+            field(a, "數量").setText("1");
+            tap(a, "記下來");
+            waitFor(a, "這筆會記成違規");
+            field(a, "數量").setText("2"); // 改了內容，提醒要重新來
+            assertNull(find(a, "這筆會記成違規"));
+            tap(a, "記下來");
+            tap(a, "照樣記下來");
+            waitFor(a, "已記下");
+        }
+        assertEquals(Violation.Kind.GATE_NO_OPEN, app.ledger().trades().get(0).violations.get(0).kind);
+    }
+
+    @Test
+    public void moveThenClose() {
+        holdings();
+        String sol = app.ledger().holdings().get(0).id;
+        try (ActivityController<TradeActivity> c = Robolectric.buildActivity(TradeActivity.class,
+                TradeActivity.on(context(), TradeActivity.MOVE, sol)).setup()) {
+            waitFor(c.get(), "新的止損價");
+            assertFalse("帶入今天的止損", field(c.get(), "新的止損價（USDT）").getText().toString().isEmpty());
+            tap(c.get(), "記下來");
+            waitFor(c.get(), "把止損單改成同一個價格");
+        }
+        assertEquals(2, app.ledger().trade(sol).stops.size());
+        try (ActivityController<TradeActivity> c = Robolectric.buildActivity(TradeActivity.class,
+                TradeActivity.on(context(), TradeActivity.CLOSE, sol)).setup()) {
+            waitFor(c.get(), "出場價");
+            field(c.get(), "出場價（USDT）").setText("120");
+            tap(c.get(), "看結果");
+            waitFor(c.get(), "▲ 賺");
+            tap(c.get(), "確定出場");
+            until(() -> c.get().isFinishing());
+        }
+        assertFalse(app.ledger().trade(sol).isOpen());
+    }
+
+    @Test
+    public void restartAfterHaltNeedsConfirmation() {
+        halt();
+        try (ActivityController<LedgerActivity> c = Robolectric.buildActivity(LedgerActivity.class).setup()) {
+            tap(c.get(), "中期重新開始");
+            android.app.AlertDialog d = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertEquals("還沒按確定", DrawdownLines.Level.STOP, app.book().mid);
+            d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+            until(() -> find(c.get(), "未結束") != null && find(c.get(), "中期停手") == null);
+        }
+        assertEquals(DrawdownLines.Level.NORMAL, app.book().mid);
+        assertEquals(20, app.ledger().trades().size());
+    }
+
+    // ---- App.book ----
+
+    @Test
+    public void bookHasRealHoldingsAccountAndLevels() {
+        holdings();
+        halt();
+        Board.Book b = app.book();
+        assertTrue(b.readable);
+        assertEquals(3, b.holdings.size());
+        assertEquals(10_000, b.account.equity, 0);
+        assertEquals(0.01, b.account.openRisk, 1e-9); // 兩筆中期各 0.5%，長期不占
+        assertTrue(b.account.heldSymbols.containsAll(List.of("SOLUSDT", "BTCUSDT", "ETHUSDT")));
+        assertEquals(DrawdownLines.Level.STOP, b.mid);
+        assertEquals(DrawdownLines.Level.NORMAL, b.shortTerm);
+        app.ledger().acknowledgeHalt(Strategy.MID, app.watchlist().symbols(), app.settings.risk());
+        assertEquals(DrawdownLines.Level.NORMAL, app.book().mid);
+    }
+
+    /** 門檻用減半前的風險和現在的清單決定。 */
+    @Test
+    public void bookUsesTheWatchlistToPickThresholds() {
+        for (int i = 0; i < 12; i++) closed("XRPUSDT", NOW - (60 - i) * DAY, "90"); // 連虧 12：嚴的停，一般的不停
+        assertEquals(DrawdownLines.Level.NORMAL, app.book().mid);
+        assertTrue(app.watchlist().importJson(new JSONArray(List.of("BTCUSDT", "ETHUSDT")), List.of()).ok);
+        assertEquals(DrawdownLines.Level.STOP, app.book().mid);
+        app.settings.setRisk(0.01);
+        assertEquals(DrawdownLines.Level.NORMAL, app.book().mid);
+    }
+
+    @Test
+    public void unreadableLedgerNeverSaysOpen() {
+        assertEquals(Plan.Verdict.OPEN, app.board().rows.get(2).mid.verdict);
+        kv.put("ledger", "{\"format\":\"trade-gate-ledger\",\"version\":99}");
+        assertFalse(app.book().readable);
+        assertEquals(0, app.board().openCount());
+        kv.put("ledger", "garbage"); // 會被換成空的帳本，但不能當成沒有持倉
+        for (int i = 0; i < 2; i++) assertEquals(Plan.Verdict.UNKNOWN, app.board().rows.get(2).mid.verdict);
+        app.ledger().confirmLoss();
+        assertEquals(Plan.Verdict.OPEN, app.board().rows.get(2).mid.verdict);
+        // 儲存本身讀不到
+        App bad = new App(new tw.tradegate.core.Kv() {
+            @Override
+            public String get(String key) {
+                if (key.equals("ledger")) throw new java.io.UncheckedIOException(new java.io.IOException("disk"));
+                return kv.get(key);
+            }
+
+            @Override
+            public void put(String key, String value) {
+                kv.put(key, value);
+            }
+        }, clock, app.http, null, 1);
+        assertFalse(bad.book().readable);
+        assertEquals(0, bad.board().openCount());
+    }
+
+    // ---- 匯出、匯入 ----
+
+    @Test
+    public void exportThenImportThroughThePicker() throws Exception {
+        holdings();
+        Uri file = Uri.parse("content://test/ledger.json");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Shadows.shadowOf(context().getContentResolver()).registerOutputStream(file, out);
+        try (ActivityController<TransferActivity> c = Robolectric.buildActivity(TransferActivity.class).setup()) {
+            tap(c.get(), "匯出 JSON");
+            Intent asked = Shadows.shadowOf(c.get()).getNextStartedActivityForResult().intent;
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, asked.getAction());
+            Shadows.shadowOf(c.get()).receiveResult(asked, Activity.RESULT_OK, new Intent().setData(file));
+            waitFor(c.get(), "已匯出。");
+        }
+        byte[] saved = out.toByteArray();
+        assertTrue(new String(saved, StandardCharsets.UTF_8).contains("trade-gate-ledger"));
+
+        // 換一支手機：清單裡沒有 SOL，但手機上有 DOGE 的持倉
+        List<Trade> before = app.ledger().trades();
+        kv.put("ledger", null);
+        app.watchlist().importJson(new JSONArray(List.of("DOGEUSDT", "BTCUSDT")), List.of());
+        app.ledger().open(request("DOGEUSDT", NOW - DAY));
+        Shadows.shadowOf(context().getContentResolver()).registerInputStreamSupplier(file, () -> new ByteArrayInputStream(saved));
+        try (ActivityController<TransferActivity> c = Robolectric.buildActivity(TransferActivity.class).setup()) {
+            tap(c.get(), "選檔案");
+            Intent asked = Shadows.shadowOf(c.get()).getNextStartedActivityForResult().intent;
+            Shadows.shadowOf(c.get()).receiveResult(asked, Activity.RESULT_OK, new Intent().setData(file));
+            waitFor(c.get(), "會加入 " + before.size() + " 筆");
+            assertEquals("還沒按確定", 1, app.ledger().trades().size());
+            c.recreate();
+            tap(c.get(), "確定匯入");
+            waitFor(c.get(), "已加入 " + before.size() + " 筆");
+            waitFor(c.get(), "已加到觀察清單最後面：SOL、ETH");
+        }
+        assertEquals(before.size() + 1, app.ledger().trades().size());
+        assertEquals(List.of("DOGEUSDT", "BTCUSDT", "SOLUSDT", "ETHUSDT"), app.watchlist().symbols());
+        // 也換清單：DOGE 有持倉，要留著
+        TransferActivity.updateList(app, new JSONArray(List.of("XRPUSDT")));
+        assertTrue(app.watchlist().symbols().containsAll(List.of("XRPUSDT", "DOGEUSDT", "SOLUSDT", "BTCUSDT", "ETHUSDT")));
+    }
+
+    @Test
+    public void badFilesAreExplained() throws Exception {
+        byte[] big = new byte[TransferActivity.MAX_BYTES + 1];
+        Arrays.fill(big, (byte) ' ');
+        for (byte[] bytes : new byte[][] {big, {(byte) 0xFF, (byte) 0xFE, 0}}) {
+            try {
+                TransferActivity.readText(new ByteArrayInputStream(bytes));
+                fail();
+            } catch (TransferActivity.FileProblem e) {
+                assertTrue(e.getMessage(), e.getMessage().contains("帳本"));
+            }
+        }
+        assertEquals(TransferActivity.MAX_BYTES, TransferActivity.readText(
+                new ByteArrayInputStream(Arrays.copyOf(big, TransferActivity.MAX_BYTES))).length());
+        assertNotNull(TransferActivity.check(app.ledger(), "[]").error);
+        assertTrue(TransferActivity.check(app.ledger(), "{\"format\":\"trade-gate-ledger\",\"version\":99}").error.contains("新版"));
+        String text = app.ledger().exportJson("not a list");
+        assertNull(TransferActivity.check(app.ledger(), text).error);
+        assertNull(TransferActivity.check(app.ledger(), text).coins);
+    }
+
+    @Test
+    public void importPreviewLooks() {
+        holdings();
+        String text = app.ledger().exportJson(app.watchlist().exportJson().toString());
+        kv.put("ledger", null);
+        app.ledger().open(request("SOLUSDT", NOW - DAY));
+        Uri file = Uri.parse("content://test/in.json");
+        Shadows.shadowOf(context().getContentResolver()).registerInputStreamSupplier(file,
+                () -> new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+        shots("transfer", TransferActivity.class, null, "匯出 CSV", null);
+        shots("transfer-preview", TransferActivity.class, null, "選檔案", a -> {
+            tap(a, "選檔案");
+            Shadows.shadowOf(a).receiveResult(Shadows.shadowOf(a).getNextStartedActivityForResult().intent,
+                    Activity.RESULT_OK, new Intent().setData(file));
+            waitFor(a, "有 1 筆衝突");
+        });
+    }
+}

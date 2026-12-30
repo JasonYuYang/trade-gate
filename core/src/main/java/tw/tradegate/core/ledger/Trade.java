@@ -138,6 +138,11 @@ public final class Trade {
         return stops.isEmpty() ? null : stops.get(stops.size() - 1).price;
     }
 
+    /** 這個止損比現在的更不利（會記成違規）；長期沒有止損，是 false。 */
+    public boolean widens(BigDecimal stop) {
+        return !stops.isEmpty() && Ledger.worse(direction, stop, currentStop());
+    }
+
     public BigDecimal notional() {
         return entry.multiply(qty);
     }
@@ -171,8 +176,13 @@ public final class Trade {
      * 剛好在止損出場時會非常接近 -1 但不等於，因為出場成本是用真正的出場價算。
      */
     public Double r() {
-        if (exit == null || stops.isEmpty()) return null;
-        return pnl().divide(plannedLoss(), Decimals.MC).doubleValue();
+        return exit == null ? null : rAt(exit);
+    }
+
+    /** 以 price 出場會是幾倍；長期是 null。 */
+    public Double rAt(BigDecimal price) {
+        if (stops.isEmpty()) return null;
+        return pnlAt(price).divide(plannedLoss(), Decimals.MC).doubleValue();
     }
 
     /**
@@ -201,7 +211,8 @@ public final class Trade {
     Holding holding() {
         BigDecimal stop = currentStop();
         return new Holding(id, symbol, strategy, market, direction, entry.doubleValue(), qty.doubleValue(),
-                stop == null ? Double.NaN : stop.doubleValue(), occupiedRisk(), cashUsed().doubleValue(), openedAt);
+                stop == null ? Double.NaN : stop.doubleValue(), occupiedRisk(), cashUsed().doubleValue(), openedAt,
+                stops.isEmpty() ? openedAt : stops.get(stops.size() - 1).at);
     }
 
     private List<Object> all() {

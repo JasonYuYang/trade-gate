@@ -12,6 +12,7 @@ import tw.tradegate.rules.Strategy;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -26,7 +27,20 @@ final class LedgerJson {
 
     private LedgerJson() {}
 
-    static JSONObject write(Book b) {
+    /** 存檔和匯出的文字。寫不出來就丟例外，不會給一份缺東西的。 */
+    static String text(Book b, Map<String, Object> extra) {
+        try {
+            JSONObject o = write(b);
+            for (Map.Entry<String, Object> e : extra.entrySet()) o.put(e.getKey(), e.getValue());
+            String text = o.toString();
+            if (text == null) throw new JSONException("cannot serialize"); // 手機上的 toString 失敗時是回 null
+            return text;
+        } catch (JSONException e) {
+            throw new IllegalStateException("ledger cannot be written", e);
+        }
+    }
+
+    private static JSONObject write(Book b) throws JSONException {
         JSONArray trades = new JSONArray(), resets = new JSONArray(), backups = new JSONArray();
         for (Trade t : b.trades) trades.put(trade(t));
         for (HaltReset r : b.resets) {
@@ -43,7 +57,7 @@ final class LedgerJson {
         return o;
     }
 
-    private static JSONObject trade(Trade t) {
+    private static JSONObject trade(Trade t) throws JSONException {
         JSONArray stops = new JSONArray(), marks = new JSONArray();
         for (Trade.StopMove m : t.stops) stops.put(new JSONObject().put("price", m.price.toPlainString()).put("at", m.at));
         for (Violation v : t.violations) marks.put(new JSONObject().put("kind", v.kind.name()).put("at", v.at));
@@ -77,6 +91,8 @@ final class LedgerJson {
             return book(o);
         } catch (JSONException e) {
             throw bad(e.getMessage());
+        } catch (StackOverflowError e) {
+            throw bad("nested too deep"); // 惡意或拿錯的檔案，不能讓 App 閃退
         } catch (LedgerException e) {
             throw e.code == Code.BAD_FILE || e.code == Code.NEWER_VERSION ? e : bad(e.getMessage());
         }

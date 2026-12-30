@@ -36,7 +36,7 @@ public final class Words {
     public static String price(double v) {
         if (Double.isNaN(v) || Double.isInfinite(v)) return "—";
         double a = Math.abs(v);
-        int digits = a >= 10_000 ? 0 : a >= 1_000 ? 1 : a >= 10 ? 2 : -1;
+        int digits = a >= 10_000 ? 0 : a >= 1_000 ? 1 : a >= 100 ? 2 : -1;
         BigDecimal d = new BigDecimal(v);
         d = digits >= 0 ? d.setScale(digits, RoundingMode.HALF_UP) : d.round(new MathContext(5, RoundingMode.HALF_UP));
         return format("#,##0.############", d);
@@ -93,7 +93,7 @@ public final class Words {
 
     /** 可開 1・持倉 2・不開 5；讀不到的另外算，不混進「不開」。 */
     public static String counts(Board b) {
-        StringBuilder s = new StringBuilder("可開 " + b.openCount() + "・持倉 " + b.holdingCount + "・不開 "
+        StringBuilder s = new StringBuilder("可開 " + b.openCount() + "・持倉 " + (b.ledgerReadable ? String.valueOf(b.holdingCount) : "讀不到") + "・不開 "
                 + (b.count(Plan.Verdict.NO_OPEN)));
         int unknown = b.count(Plan.Verdict.UNKNOWN), none = b.count(Plan.Verdict.NO_DATA);
         if (unknown > 0) s.append("・無法判斷 ").append(unknown);
@@ -102,6 +102,7 @@ public final class Words {
     }
 
     public static String openRisk(Board b) {
+        if (!b.ledgerReadable) return "持倉風險讀不到";
         return "持倉風險 " + percent(b.openRisk) + "／" + percent(RuleConfig.TOTAL_RISK_CAP);
     }
 
@@ -173,6 +174,7 @@ public final class Words {
         for (Limits.Block b : p.blocks) out.add(limit(b, p));
         if (p.slot != null && p.slot.outcome != Allocator.Outcome.OPEN) out.add(slot(p));
         if (s.gate.decision == Gate.Decision.NO_OPEN && s.gate.blocks.isEmpty()) out.add("兩個以上減半條件，不開");
+        if (p.ledgerMissing) out.add(LEDGER_UNREADABLE);
         if (p.priceMissing) out.add((s.market == Market.FUTURES ? "合約" : "") + "價格未取得，無法判斷");
         for (Gate.Reason g : s.gate.unknowns) out.add(gate(g, p, r));
         for (Gate.Reason g : s.gate.halvings) out.add(gate(g, p, r));
@@ -282,6 +284,7 @@ public final class Words {
         return "目標 " + percent(l.target) + "（" + l.onCount + "/4 條線）";
     }
 
+    public static final String LEDGER_UNREADABLE = "帳本讀不到，無法判斷額度";
     public static final String UNTESTED_SHORT = "未回測";
     public static final String UNTESTED = "這個幣沒有回測，規則不一定適用";
 }

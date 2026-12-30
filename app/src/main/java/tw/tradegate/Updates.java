@@ -43,11 +43,15 @@ final class Updates {
     /** 畫面開著時要跟著重畫的人；在主執行緒呼叫。 */
     static final Set<Runnable> LISTENERS = new CopyOnWriteArraySet<>();
 
+    /** 重畫過幾次。被別頁蓋住的頁收不到通知，回來時比對這個就知道要不要重組。 */
+    static final java.util.concurrent.atomic.AtomicInteger VERSION = new java.util.concurrent.atomic.AtomicInteger();
+
     private Updates() {}
 
     static void redraw(Context context) {
         Context c = context.getApplicationContext();
         Widgets.drawAll(c);
+        VERSION.incrementAndGet();
         for (Runnable r : LISTENERS) MAIN.post(r);
     }
 

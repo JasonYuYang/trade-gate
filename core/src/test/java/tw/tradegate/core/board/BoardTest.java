@@ -286,4 +286,22 @@ public class BoardTest {
         assertEquals(0.005, new Settings(kv).risk(), 0);
         assertNull(new Settings(kv).equity());
     }
+
+    /** 帳本讀不到時，本來可開的要說無法判斷；本來就不開的還是不開。 */
+    @Test
+    public void unreadableLedgerNeverSaysOpen() {
+        up.add("SOLUSDT");
+        price(103, "SOLUSDT");
+        assertEquals(1, board("SOLUSDT", "XRPUSDT").openCount());
+        Board b = board(Board.Book.unreadable(10_000.0), "SOLUSDT", "XRPUSDT", "BTCUSDT");
+        assertEquals(0, b.openCount());
+        Board.Row sol = b.rows.get(0);
+        assertEquals(Plan.Verdict.UNKNOWN, sol.mid.verdict);
+        assertEquals("帳本讀不到，無法判斷額度", Words.shortReason(sol, sol.mid));
+        assertEquals(Plan.Verdict.NO_OPEN, b.rows.get(1).mid.verdict);
+        assertFalse(b.ledgerReadable);
+        assertNull(b.rows.get(2).longAdvice);
+        assertTrue(Words.counts(b), Words.counts(b).contains("持倉 讀不到"));
+        assertEquals("持倉風險讀不到", Words.openRisk(b));
+    }
 }

@@ -15,11 +15,13 @@ abstract class BaseActivity extends Activity {
     /** 底部分頁；新的頁在這裡加一行。 */
     private static final Object[][] TABS = {
             {"判斷", MainActivity.class},
+            {"帳本", LedgerActivity.class},
     };
 
     protected LinearLayout content;
     protected ScrollView scroll;
-    private final Runnable listener = this::onDataChanged;
+    private int version;
+    private final Runnable listener = this::changed;
 
     /** 頁面標題。 */
     protected abstract String title();
@@ -30,6 +32,11 @@ abstract class BaseActivity extends Activity {
     /** 背景更新有新結果；預設重組整頁。正在輸入文字的頁要自己覆寫，不要把輸入的字清掉。 */
     protected void onDataChanged() {
         if (!isDestroyed()) build();
+    }
+
+    private void changed() {
+        version = Updates.VERSION.get();
+        onDataChanged();
     }
 
     @Override
@@ -60,6 +67,7 @@ abstract class BaseActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         if (TABS.length > 1) root.addView(tabs());
         setContentView(root);
+        version = Updates.VERSION.get();
         build();
     }
 
@@ -85,6 +93,7 @@ abstract class BaseActivity extends Activity {
     protected void onStart() {
         super.onStart();
         Updates.LISTENERS.add(listener);
+        if (version != Updates.VERSION.get()) changed();
     }
 
     @Override

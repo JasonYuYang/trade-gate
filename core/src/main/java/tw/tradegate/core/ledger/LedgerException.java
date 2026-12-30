@@ -7,7 +7,7 @@ public final class LedgerException extends RuntimeException {
         MISSING_FIELD,
         /** 價格、數量、總資金或風險不是合理的正數。 */
         BAD_NUMBER,
-        /** 時間在未來、出場早於進場，或止損移動早於上一次。 */
+        /** 時間在未來、出場早於進場，或止損移動早於上一次；匯入時是檔案裡有未來的時間。 */
         BAD_TIME,
         /** 止損要在虧損的那一側。 */
         STOP_WRONG_SIDE,

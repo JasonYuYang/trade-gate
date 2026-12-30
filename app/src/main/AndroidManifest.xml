@@ -21,6 +21,10 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".LedgerActivity" android:exported="false" />
+        <activity android:name=".TradeActivity" android:exported="false" />
+        <activity android:name=".TransferActivity" android:exported="false" />
+
         <receiver android:name=".EventReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

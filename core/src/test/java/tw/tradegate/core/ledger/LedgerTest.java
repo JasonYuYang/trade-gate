@@ -443,4 +443,55 @@ public class LedgerTest {
         ledger.open(mid("ETHUSDT"));
         assertEquals(2, other.trades().size());
     }
+
+    @Test
+    public void holdingKnowsWhenItsStopWasSet() {
+        String id = l.ledger.open(L.mid("SOLUSDT")).id;
+        assertEquals(L.T0, l.ledger.holdings().get(0).stopSetAt);
+        l.ledger.moveStop(id, L.d("95"), L.T0 + 5 * L.HOUR);
+        assertEquals(L.T0 + 5 * L.HOUR, l.ledger.holdings().get(0).stopSetAt);
+        assertEquals(L.T0, l.ledger.holdings().get(0).openedAt);
+        l.ledger.open(L.longTerm("BTCUSDT"));
+        assertEquals(L.T0, l.ledger.holdings().get(1).stopSetAt);
+    }
+
+    @Test
+    public void previewShowsTheSameViolationsAndSavesNothing() {
+        OpenRequest q = L.mid("SOLUSDT");
+        q.gate = tw.tradegate.rules.Gate.Decision.NO_OPEN;
+        q.rewardRisk = 9.0;
+        List<Violation> seen = l.ledger.previewOpen(q).violations;
+        assertTrue(l.ledger.trades().isEmpty());
+        assertEquals(2, seen.size());
+        assertEquals(seen, l.ledger.open(q).violations);
+        L.rejects(LedgerException.Code.ALREADY_OPEN, () -> l.ledger.previewOpen(L.mid("SOLUSDT")));
+    }
+
+    /** 先被記了「沒有移」，後來才補登較早的出場或止損：那筆違規不是真的，要拿掉。 */
+    @Test
+    public void backfillingRemovesAFalseStopNotMoved() {
+        String a = l.ledger.open(L.mid("SOLUSDT")).id, b = l.ledger.open(L.mid("XRPUSDT")).id;
+        long due = L.T0 + 10 * L.HOUR;
+        assertTrue(l.ledger.checkStopMoved(a, L.d("95"), due));
+        assertTrue(l.ledger.checkStopMoved(b, L.d("95"), due));
+        assertTrue(l.ledger.close(a, L.d("90"), due - 1, Trade.ExitReason.STOP_HIT).violations.isEmpty());
+        assertEquals(1, l.ledger.moveStop(b, L.d("94"), due + 1).violations.size()); // 期限後才移，不算
+        String c = l.ledger.open(L.mid("BNBUSDT")).id;
+        assertTrue(l.ledger.checkStopMoved(c, L.d("95"), due));
+        assertTrue(l.ledger.moveStop(c, L.d("95"), due - 1).violations.isEmpty());
+    }
+
+    @Test
+    public void brokenStorageStaysUnconfirmedUntilTheUserSaysSo() {
+        assertFalse(l.ledger.lossUnconfirmed());
+        l.kv.put(Ledger.KEY, "garbage");
+        assertTrue(l.ledger.lossUnconfirmed());
+        l.ledger.open(L.mid("SOLUSDT"));
+        assertTrue(l.ledger.lossUnconfirmed());
+        l.ledger.confirmLoss();
+        assertFalse(l.ledger.lossUnconfirmed());
+        l.kv.put(Ledger.KEY, "garbage again");
+        assertTrue(l.ledger.lossUnconfirmed());
+        assertEquals(2, l.ledger.brokenBackups().size());
+    }
 }
