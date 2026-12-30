@@ -32,7 +32,7 @@ Android 主畫面小工具。每天台北 08:00 日線收盤後，顯示觀察�
 
 ## 編譯與測試
 
-需要 JDK 17 以上與 Android SDK（platform 35、build-tools 35.0.0）：
+需要 JDK 21（App 的截圖測試在 17 上會失敗；程式本身仍編成 17）與 Android SDK（platform 35、build-tools 35.0.0）：
 
 ```
 python3 tools/reference/midterm_reference.py --check
