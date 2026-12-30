@@ -287,8 +287,8 @@ public class SizingTest {
         Sizing.Input fine = btc();
         fine.market = Market.SPOT;
         fine.equity = 5;
-        fine.entry = 0.0114;
-        fine.stop = 0.0084;
+        fine.entry = 0.0000114;
+        fine.stop = 0.0000084;
         fine.filters = f("0.000001", "0.000001", "10");
         assertTrue(Sizing.size(fine).requiredCapital > 10);
         for (double risk = 1e-6; risk > 1e-30; risk /= 3) {
