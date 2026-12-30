@@ -1,3 +1,9 @@
 plugins {
     id 'com.android.application' version '8.11.1' apply false
 }
+
+// 不看這台電腦的語系，中文才不會編壞
+subprojects {
+    tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+    tasks.withType(Test).configureEach { defaultCharacterEncoding = 'UTF-8' }
+}

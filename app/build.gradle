@@ -95,6 +95,10 @@ def robolectricDeps = tasks.register('robolectricDeps') {
 tasks.withType(Test).configureEach {
     dependsOn robolectricDeps
     maxHeapSize = '2g'
+    testLogging {
+        events 'failed'
+        exceptionFormat 'full'
+    }
     systemProperty 'robolectric-deps.properties',
             layout.buildDirectory.file('robolectric/robolectric-deps.properties').get().asFile.absolutePath
     systemProperty 'robolectric.enabledSdks', enabledSdks

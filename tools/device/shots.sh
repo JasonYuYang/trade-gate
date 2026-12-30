@@ -20,8 +20,16 @@ shot() {
 
 # default 映像檔可以取得 root；換語言後要重開系統介面才會生效
 use_chinese() {
-    "$adb" root >/dev/null
-    "$adb" wait-for-device
+    # 剛開完機時 adbd 可能正在重啟，連不上就再試
+    local try
+    for try in 1 2 3 4 5; do
+        "$adb" root >/dev/null 2>&1 || true
+        sleep 2
+        "$adb" wait-for-device
+        [ "$("$adb" shell id -u | tr -d '\r')" = 0 ] && break
+        [ "$try" = 5 ] && { echo "拿不到 root" >&2; return 1; }
+        sleep 3
+    done
     [ "$("$adb" shell getprop persist.sys.locale | tr -d '\r')" = zh-Hant-TW ] && return
     "$adb" shell setprop persist.sys.locale zh-Hant-TW
     "$adb" shell setprop sys.boot_completed 0
