@@ -148,8 +148,10 @@ public final class Sizing {
     private static double requiredCapital(Input in) {
         Filters f = in.filters;
         double worst = in.market == Market.SPOT ? Math.min(in.entry, in.stop) : in.entry;
-        BigDecimal q = f.minNotional.divide(BigDecimal.valueOf(worst), 12, RoundingMode.UP).max(f.minQty)
-                .divide(f.stepSize, 0, RoundingMode.UP).multiply(f.stepSize);
+        BigDecimal need = f.minNotional.divide(BigDecimal.valueOf(worst), 12, RoundingMode.UP).max(f.minQty);
+        // 現貨賣出時少了手續費那一份，先補上；從這裡開始找只差一兩格，不會一格一格加上百萬次
+        if (in.market == Market.SPOT) need = need.divide(BigDecimal.valueOf(1 - RuleConfig.SPOT_FEE), 12, RoundingMode.UP);
+        BigDecimal q = need.divide(f.stepSize, 0, RoundingMode.UP).multiply(f.stepSize);
         while (!placeable(in, q)) q = q.add(f.stepSize);
         double n = q.doubleValue() * in.entry;
         double cap = Math.max(n * (dist(in) + in.market.cost()) / in.risk, n / RuleConfig.SINGLE_NOTIONAL_CAP);
@@ -162,7 +164,7 @@ public final class Sizing {
         probe.equity = Math.ceil(cap);
         while (!placeable(probe, quantity(probe))) {
             // 風險% 極小時本金會大到加 1 也不變，改加最小的一格，不然停不下來
-            probe.equity += Math.max(1, Math.ulp(probe.equity));
+            probe.equity += Math.max(1, probe.equity * 1e-12);
         }
         return probe.equity;
     }
