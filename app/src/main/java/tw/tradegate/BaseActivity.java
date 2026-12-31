@@ -14,11 +14,11 @@ import android.widget.TextView;
 abstract class BaseActivity extends Activity {
     /** 底部分頁；新的頁在這裡加一行。 */
     private static final Object[][] TABS = {
-            {"判斷", MainActivity.class},
-            {"幣種", CoinsActivity.class},
-            {"練習", PracticeActivity.class},
-            {"帳本", LedgerActivity.class},
-            {"說明", HelpActivity.class},
+            {"判斷", MainActivity.class, R.drawable.tab_judge},
+            {"幣種", CoinsActivity.class, R.drawable.tab_coins},
+            {"練習", PracticeActivity.class, R.drawable.tab_practice},
+            {"帳本", LedgerActivity.class, R.drawable.tab_ledger},
+            {"說明", HelpActivity.class, R.drawable.tab_help},
     };
 
     protected LinearLayout content;
@@ -28,6 +28,11 @@ abstract class BaseActivity extends Activity {
 
     /** 頁面標題。 */
     protected abstract String title();
+
+    /** 這一頁屬於哪個分頁。不是分頁本身的頁要覆寫，標題旁才有返回鈕、下面的分頁才會亮。 */
+    protected Class<?> section() {
+        return getClass();
+    }
 
     /** 重新組內容。在主執行緒呼叫。 */
     protected abstract void build();
@@ -62,7 +67,24 @@ abstract class BaseActivity extends Activity {
         TextView t = Ui.text(this, title(), 28, R.color.ink);
         t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         t.setPadding(Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 8));
-        root.addView(t);
+        if (section() == getClass()) root.addView(t);
+        else {
+            android.widget.ImageView back = new android.widget.ImageView(this);
+            back.setImageResource(R.drawable.ic_back);
+            back.setColorFilter(getColor(R.color.accent));
+            back.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+            back.setContentDescription("返回");
+            back.setAccessibilityDelegate(Ui.BUTTON);
+            back.setBackgroundResource(ripple());
+            back.setFocusable(true);
+            back.setOnClickListener(v -> finish());
+            t.setPadding(0, 0, Ui.dp(this, 16), 0);
+            LinearLayout head = Ui.row(this);
+            head.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), 0, Ui.dp(this, 4));
+            head.addView(back, new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
+            head.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            root.addView(head);
+        }
         content = Ui.column(this);
         content.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), Ui.dp(this, 24));
         scroll = new ScrollView(this);
@@ -74,15 +96,24 @@ abstract class BaseActivity extends Activity {
         build();
     }
 
+    private int ripple() {
+        android.util.TypedValue v = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, v, true);
+        return v.resourceId;
+    }
+
     private View tabs() {
         LinearLayout bar = Ui.row(this);
         bar.setBackgroundColor(getColor(R.color.card));
         for (Object[] tab : TABS) {
-            boolean here = tab[1] == getClass();
-            TextView t = Ui.text(this, (String) tab[0], 14, here ? R.color.accent : R.color.sub);
+            boolean here = tab[1] == getClass(), lit = tab[1] == section();
+            TextView t = Ui.text(this, (String) tab[0], 12, lit ? R.color.accent : R.color.sub);
             t.setGravity(Gravity.CENTER);
-            t.setMinHeight(Ui.dp(this, 52));
-            t.setSelected(here);
+            t.setMinHeight(Ui.dp(this, 56));
+            t.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
+            t.setCompoundDrawablesWithIntrinsicBounds(0, (int) tab[2], 0, 0);
+            t.setCompoundDrawableTintList(t.getTextColors());
+            t.setSelected(lit);
             t.setOnClickListener(v -> {
                 if (!here) startActivity(new Intent(this, (Class<?>) tab[1]).addFlags(
                         Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NO_ANIMATION));

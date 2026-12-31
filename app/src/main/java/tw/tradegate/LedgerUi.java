@@ -74,7 +74,7 @@ final class LedgerUi {
     static EditText field(LinearLayout to, String label, String value, boolean number, String error, Consumer<String> onChange) {
         Context c = to.getContext();
         TextView name = Ui.note(c, label);
-        to.addView(name, Ui.gap(c, 12));
+        to.addView(name, Ui.gap(c, to.getChildCount() == 0 ? 0 : 12));
         EditText e = Ui.input(c, "", InputType.TYPE_CLASS_TEXT);
         // 只換鍵盤、不換過濾器：數字鍵盤的過濾器會把貼上的逗號和全形數字吃掉
         if (number) e.setRawInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
@@ -92,7 +92,7 @@ final class LedgerUi {
                 onChange.accept(s.toString());
             }
         });
-        to.addView(e, Ui.gap(c, 0));
+        to.addView(e, Ui.gap(c, 4));
         error(to, error);
         return e;
     }
@@ -104,8 +104,8 @@ final class LedgerUi {
     /** 按下去跳出選單的一格。 */
     static void choice(LinearLayout to, String label, String value, String[] options, String error, IntConsumer onPick) {
         Activity c = (Activity) to.getContext();
-        to.addView(Ui.note(c, label), Ui.gap(c, 12));
-        View b = Ui.button(c, value + "　▾", false, () -> new AlertDialog.Builder(c).setTitle(label)
+        to.addView(Ui.note(c, label), Ui.gap(c, to.getChildCount() == 0 ? 0 : 12));
+        View b = Ui.choice(c, value, () -> new AlertDialog.Builder(c).setTitle(label)
                 .setItems(options, (d, i) -> onPick.accept(i)).show());
         b.setContentDescription(label + "：" + value);
         to.addView(b, Ui.gap(c, 4));

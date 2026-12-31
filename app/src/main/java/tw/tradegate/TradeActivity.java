@@ -106,6 +106,11 @@ public class TradeActivity extends BaseActivity {
     private TextView sizeHint, riskHint;
 
     @Override
+    protected Class<?> section() {
+        return LedgerActivity.class;
+    }
+
+    @Override
     protected String title() {
         return mode.equals(MOVE) ? "移動止損" : mode.equals(CLOSE) ? "記錄出場" : mode.equals(NOTE) ? "備註" : "記一筆模擬單";
     }
@@ -390,7 +395,7 @@ public class TradeActivity extends BaseActivity {
         long now = App.get(this).clock.now();
         to.addView(Ui.note(this, label), Ui.gap(this, 12));
         String text = value == null ? "現在" : LedgerWords.when(value, now, zone);
-        TextView b = Ui.button(this, text + "　▾", false, () -> pickTime(value == null ? now : value, v -> pick(() -> set.accept(v))));
+        TextView b = Ui.choice(this, text, () -> pickTime(value == null ? now : value, v -> pick(() -> set.accept(v))));
         b.setContentDescription(label + "：" + text);
         to.addView(b, Ui.gap(this, 4));
         if (value != null) to.addView(Ui.button(this, "改回現在", false, () -> pick(() -> set.accept(null))), Ui.gap(this, 6));
@@ -426,7 +431,8 @@ public class TradeActivity extends BaseActivity {
         if (footer == null) return;
         footer.removeAllViews();
         if (problem != null) footer.addView(Ui.warn(this, "⚠ " + problem), Ui.gap(this, 0));
-        if (asked != null) footer.addView(Ui.warn(this, asked), Ui.gap(this, 0));
+        // 出場的賺賠是結果，不是警告
+        if (asked != null) footer.addView(mode.equals(CLOSE) ? Ui.body(this, asked) : Ui.warn(this, asked), Ui.gap(this, 0));
         String name = saving ? "儲存中…" : asked == null ? (mode.equals(CLOSE) ? "看結果" : "記下來")
                 : mode.equals(CLOSE) ? "確定出場" : "照樣記下來";
         footer.addView(Ui.button(this, name, true, this::save), Ui.gap(this, 10));

@@ -183,7 +183,8 @@ public class PracticeActivity extends BaseActivity {
         addChart();
         LinearLayout row = Ui.row(this);
         for (Choice c : new Choice[] {Choice.LONG, Choice.SHORT, Choice.NONE}) {
-            addButton(row, Ui.button(this, PracticeWords.choice(c), true, () -> game.answer(c)));
+            // 三個選項一樣重，不用藍底暗示答案
+            addButton(row, Ui.button(this, PracticeWords.choice(c), false, () -> game.answer(c)));
         }
         add(row, 10);
         addNumbers();

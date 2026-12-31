@@ -78,9 +78,30 @@ final class Ui {
         return d;
     }
 
-    /** 主要動作用藍底，其他用灰底。至少 48dp 高，手指才點得到。 */
+    /** 讓報讀軟體說它是按鈕。 */
+    static final View.AccessibilityDelegate BUTTON = new View.AccessibilityDelegate() {
+        @Override
+        public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo i) {
+            super.onInitializeAccessibilityNodeInfo(host, i);
+            i.setClassName(android.widget.Button.class.getName());
+        }
+    };
+
+    /** 按了會跳出選單的一格：現在的值靠左，右邊是上下箭頭，和輸入框排在一起。 */
+    static TextView choice(Context c, CharSequence value, Runnable onClick) {
+        TextView t = button(c, value, false, onClick);
+        t.setTextSize(16);
+        t.setTextColor(c.getColor(R.color.ink));
+        t.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        t.setPadding(dp(c, 12), dp(c, 8), dp(c, 10), dp(c, 8));
+        t.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_choice, 0);
+        t.setCompoundDrawableTintList(ColorStateList.valueOf(c.getColor(R.color.sub)));
+        return t;
+    }
+
+    /** 主要動作用藍底白字，其他用灰底藍字：黑字留給輸入框，才分得出哪個能按。至少 48dp 高，手指才點得到。 */
     static TextView button(Context c, CharSequence s, boolean primary, Runnable onClick) {
-        TextView t = text(c, s, 15, primary ? R.color.on_accent : R.color.ink);
+        TextView t = text(c, s, 15, primary ? R.color.on_accent : R.color.accent);
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(c, 48));
         t.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8));
@@ -88,13 +109,7 @@ final class Ui {
                 round(c, primary ? R.color.accent : R.color.btn, 10), null));
         t.setClickable(true);
         t.setFocusable(true);
-        t.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override
-            public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo i) {
-                super.onInitializeAccessibilityNodeInfo(host, i);
-                i.setClassName(android.widget.Button.class.getName());
-            }
-        });
+        t.setAccessibilityDelegate(BUTTON);
         t.setOnClickListener(v -> onClick.run());
         return t;
     }
@@ -123,8 +138,12 @@ final class Ui {
         LinearLayout l = row(c);
         l.addView(warning ? warn(c, words) : note(c, words),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView b = button(c, "↻ 更新", false, () -> Updates.now(c, null));
-        b.setTextColor(c.getColor(R.color.accent));
+        TextView b = button(c, "更新", false, () -> Updates.now(c, null));
+        android.graphics.drawable.Drawable d = c.getDrawable(R.drawable.ic_refresh).mutate();
+        d.setBounds(0, 0, dp(c, 18), dp(c, 18));
+        d.setTint(c.getColor(R.color.accent));
+        b.setCompoundDrawablesRelative(d, null, null, null);
+        b.setCompoundDrawablePadding(dp(c, 4));
         l.addView(b);
         return l;
     }
@@ -149,6 +168,14 @@ final class Ui {
         e.setTextColor(c.getColor(R.color.ink));
         e.setHintTextColor(c.getColor(R.color.sub));
         e.setMinHeight(dp(c, 48));
+        // 系統的底線會往內縮，和標題對不齊；改成填色的框，正在輸入時加藍框
+        GradientDrawable on = round(c, R.color.btn, 10);
+        on.setStroke(dp(c, 2), c.getColor(R.color.accent));
+        android.graphics.drawable.StateListDrawable box = new android.graphics.drawable.StateListDrawable();
+        box.addState(new int[] {android.R.attr.state_focused}, on);
+        box.addState(new int[0], round(c, R.color.btn, 10));
+        e.setBackground(box);
+        e.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
         return e;
     }
 
