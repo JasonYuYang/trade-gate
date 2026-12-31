@@ -464,7 +464,7 @@ public class CoinsActivity extends BaseActivity {
         if (coin.trouble != null) words.addView(Ui.warn(this, coin.trouble));
         if (coin.held) words.addView(Ui.note(this, "有沒結束的模擬單"));
         c.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView delete = Ui.text(this, "刪除", 14, R.color.sub);
+        TextView delete = Ui.text(this, "刪除", 14, R.color.accent);
         delete.setGravity(Gravity.CENTER);
         delete.setMinHeight(Ui.dp(this, 48));
         delete.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);

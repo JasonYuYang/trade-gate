@@ -196,6 +196,43 @@ public class PagesTest {
         }
     }
 
+    /** 填好就收成一行，下單數字才看得到；有錯就不能收。 */
+    @Test public void filledNumbersFoldIntoOneLine() {
+        m.trend.put("SOLUSDT", 1);
+        m.app.settings.setEquity(10_000.0);
+        m.refresh();
+        try (ActivityController<JudgeActivity> c = Robolectric.buildActivity(JudgeActivity.class, judge("SOLUSDT")).setup()) {
+            settle();
+            JudgeActivity a = c.get();
+            assertEquals(0, edits(a).size());
+            assertTrue(all(a), all(a).contains("總資金 10000 USDT・風險 0.5%・盈虧比 2"));
+            assertTrue(all(a), all(a).contains(JudgeText.REALITY) && all(a).contains(JudgeText.STOP_REMINDER));
+            tap(a, "修改");
+            edits(a).get(0).setText("1,5");
+            settle();
+            assertFalse("填錯時不能收起", texts(a.getWindow().getDecorView()).stream().anyMatch(t -> "收起".contentEquals(t.getText())));
+            edits(a).get(0).setText("20000");
+            settle();
+            tap(a, "收起");
+            assertTrue(all(a), all(a).contains("總資金 20000 USDT"));
+        }
+    }
+
+    /** 從分頁點進來的頁要有返回，下面的分頁也要亮在它的上一層。 */
+    @Test public void innerPagesHaveBackAndKeepTheirTabLit() {
+        try (ActivityController<JudgeActivity> c = Robolectric.buildActivity(JudgeActivity.class, judge("SOLUSDT")).setup()) {
+            settle();
+            JudgeActivity a = c.get();
+            assertTrue(find(a, "判斷").isSelected());
+            assertFalse(find(a, "帳本").isSelected());
+            ArrayList<View> back = new ArrayList<>();
+            a.getWindow().getDecorView().findViewsWithText(back, "返回", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            assertEquals(1, back.size());
+            back.get(0).performClick();
+            assertTrue(a.isFinishing());
+        }
+    }
+
     @Test public void fullStorageIsReported() {
         m.refresh();
         try (ActivityController<JudgeActivity> c = Robolectric.buildActivity(JudgeActivity.class, judge("SOLUSDT")).setup()) {
@@ -407,6 +444,7 @@ public class PagesTest {
     @Test public void shootJudgeErrors() {
         busyDay();
         shoot("judge-pengu-error", JudgeActivity.class, judge("PENGUUSDT"), a -> {
+            if (edits(a).isEmpty()) tap(a, "修改"); // 第一次是收起來的，之後記得錯的值
             edits(a).get(0).setText("1,5");
             edits(a).get(1).setText("3");
             edits(a).get(2).setText("9");

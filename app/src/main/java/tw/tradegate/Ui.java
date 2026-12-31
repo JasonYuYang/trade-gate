@@ -93,6 +93,15 @@ final class Ui {
         return d;
     }
 
+    /** 讓報讀軟體說它是按鈕。 */
+    static final View.AccessibilityDelegate BUTTON = new View.AccessibilityDelegate() {
+        @Override
+        public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo i) {
+            super.onInitializeAccessibilityNodeInfo(host, i);
+            i.setClassName(android.widget.Button.class.getName());
+        }
+    };
+
     /** 在字的前面或後面放圖示，大小跟著字。 */
     static TextView icon(TextView t, int drawable, int color, boolean end) {
         android.graphics.drawable.Drawable d = t.getContext().getDrawable(drawable).mutate();
@@ -136,9 +145,9 @@ final class Ui {
         return s;
     }
 
-    /** 主要動作用藍底，其他用灰底。一頁只給一個主要動作。至少 48dp 高，手指才點得到。 */
+    /** 主要動作用藍底白字，其他用灰底藍字：黑字留給輸入框，才分得出哪個能按。一頁只給一個主要動作。至少 48dp 高，手指才點得到。 */
     static TextView button(Context c, CharSequence s, boolean primary, Runnable onClick) {
-        TextView t = text(c, s, 15, primary ? R.color.on_accent : R.color.ink);
+        TextView t = text(c, s, 15, primary ? R.color.on_accent : R.color.accent);
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(c, 48));
         t.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8));
@@ -146,13 +155,7 @@ final class Ui {
                 round(c, primary ? R.color.accent : R.color.btn, 10), null));
         t.setClickable(true);
         t.setFocusable(true);
-        t.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override
-            public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo i) {
-                super.onInitializeAccessibilityNodeInfo(host, i);
-                i.setClassName(android.widget.Button.class.getName());
-            }
-        });
+        t.setAccessibilityDelegate(BUTTON);
         t.setOnClickListener(v -> onClick.run());
         return t;
     }

@@ -67,6 +67,7 @@ abstract class BaseActivity extends Activity {
         boolean inner = section() != getClass();
         if (inner) {
             TextView back = Ui.icon(Ui.link(this, "返回", this::finish), R.drawable.ic_back, R.color.accent, false);
+            back.setContentDescription("返回");
             back.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
             root.addView(back, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }

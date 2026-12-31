@@ -437,7 +437,8 @@ public class TradeActivity extends BaseActivity {
         if (footer == null) return;
         footer.removeAllViews();
         if (problem != null) footer.addView(Ui.warn(this, "⚠ " + problem), Ui.gap(this, 0));
-        if (asked != null) footer.addView(Ui.warn(this, asked), Ui.gap(this, 0));
+        // 出場的賺賠是結果，不是警告
+        if (asked != null) footer.addView(mode.equals(CLOSE) ? Ui.body(this, asked) : Ui.warn(this, asked), Ui.gap(this, 0));
         String name = saving ? "儲存中…" : asked == null ? (mode.equals(CLOSE) ? "看結果" : "記下來")
                 : mode.equals(CLOSE) ? "確定出場" : "照樣記下來";
         footer.addView(Ui.button(this, name, true, this::save), Ui.gap(this, 10));

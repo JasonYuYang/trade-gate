@@ -79,7 +79,7 @@ final class LedgerUi {
     static EditText field(LinearLayout to, String label, String value, boolean number, String error, Consumer<String> onChange) {
         Context c = to.getContext();
         TextView name = Ui.note(c, label);
-        to.addView(name, Ui.gap(c, 12));
+        to.addView(name, Ui.gap(c, to.getChildCount() == 0 ? 0 : 12));
         EditText e = Ui.input(c, "", InputType.TYPE_CLASS_TEXT);
         // 只換鍵盤、不換過濾器：數字鍵盤的過濾器會把貼上的逗號和全形數字吃掉
         if (number) e.setRawInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
@@ -110,6 +110,7 @@ final class LedgerUi {
     static TextView picker(Context c, String value, Runnable onClick) {
         TextView b = Ui.opener(c, value, false, onClick);
         b.setTextSize(16);
+        b.setTextColor(c.getColor(R.color.ink));
         b.setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 8));
         b.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(c.getColor(R.color.line)), Ui.box(c), null));
@@ -119,7 +120,7 @@ final class LedgerUi {
     /** 同上，附名稱和錯誤。 */
     static void choice(LinearLayout to, String label, String value, String[] options, String error, IntConsumer onPick) {
         Activity c = (Activity) to.getContext();
-        to.addView(Ui.note(c, label), Ui.gap(c, 12));
+        to.addView(Ui.note(c, label), Ui.gap(c, to.getChildCount() == 0 ? 0 : 12));
         View b = picker(c, value, () -> new AlertDialog.Builder(c).setTitle(label)
                 .setItems(options, (d, i) -> onPick.accept(i)).show());
         b.setContentDescription(label + "：" + value);
