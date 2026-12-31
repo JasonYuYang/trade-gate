@@ -2,6 +2,9 @@ plugins {
     id 'com.android.application'
 }
 
+// 測試要用到 core 的 sourceSets
+evaluationDependsOn(':core')
+
 android {
     namespace 'tw.tradegate'
     compileSdk 35
@@ -24,6 +27,9 @@ android {
     lint {
         abortOnError true
     }
+    testOptions {
+        unitTests.includeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -36,3 +42,66 @@ def copyEvents = tasks.register('copyEvents', Copy) {
     into layout.buildDirectory.dir('generated/events')
 }
 tasks.named('preBuild') { dependsOn copyEvents }
+
+def coreTestJar = tasks.register('coreTestJar', Jar) {
+    archiveBaseName = 'core-test'
+    from(project(':core').sourceSets.test.output) { include '**/*.class' }
+}
+
+dependencies {
+    // 只給測試用，不會進 APK。這台機器和一般 CI 工作都沒有 KVM，開不了夠快的模擬器；
+    // Robolectric 用真的 Android 框架程式碼加原生 Skia 排版畫圖，才能在 JVM 裡截小工具和畫面、檢查截字。
+    // 它的執行檔套件自帶 Noto Sans CJK，繁體中文不用另外裝字型。
+    testImplementation 'org.robolectric:robolectric:4.17'
+    testImplementation 'junit:junit:4.13.2'
+    // 共用 core 測試裡的假幣安、假時鐘
+    testImplementation files(coreTestJar)
+}
+
+// 各版本的 Android 框架（每個約 150–200 MB）。版本號跟著 Robolectric 走，升級時要一起改。
+// 交給 Gradle 下載而不是讓 Robolectric 自己抓，這樣 Gradle 快取就能一起存；
+// Maven Central 會對重複下載大檔的 IP 回 429。
+def robolectricSdks = [
+        26: '8.0.0_r4-robolectric-r1-i7',
+        31: '12-robolectric-7732740-i7',
+        35: '15-robolectric-13954326-i7',
+]
+// 下載不到某幾版時，可以在 local.properties 寫 robolectric.enabledSdks=31 只跑那幾版。
+// 預設三版都跑，少一版就失敗，不會自己略過。
+def localProperties = new Properties()
+if (rootProject.file('local.properties').exists()) {
+    rootProject.file('local.properties').withInputStream { localProperties.load(it) }
+}
+def enabledSdks = localProperties.getProperty('robolectric.enabledSdks', robolectricSdks.keySet().join(','))
+def robolectricSdkFiles = robolectricSdks.subMap(enabledSdks.split(',').collect { it.trim() as int }).values().collect { version ->
+    // 同一個模組要三個版本並存，所以一版一個 detached configuration
+    def c = configurations.detachedConfiguration(
+            dependencies.create("org.robolectric:android-all-instrumented:$version"))
+    c.transitive = false
+    [version, c]
+}
+def robolectricDeps = tasks.register('robolectricDeps') {
+    def out = layout.buildDirectory.file('robolectric/robolectric-deps.properties')
+    robolectricSdkFiles.each { inputs.files(it[1]) }
+    outputs.file(out)
+    doLast {
+        def p = new Properties()
+        robolectricSdkFiles.each {
+            p["org.robolectric:android-all-instrumented:${it[0]}".toString()] = it[1].singleFile.absolutePath
+        }
+        out.get().asFile.withOutputStream { p.store(it, null) }
+    }
+}
+tasks.withType(Test).configureEach {
+    dependsOn robolectricDeps
+    maxHeapSize = '2g'
+    testLogging {
+        events 'failed'
+        exceptionFormat 'full'
+    }
+    systemProperty 'robolectric-deps.properties',
+            layout.buildDirectory.file('robolectric/robolectric-deps.properties').get().asFile.absolutePath
+    systemProperty 'robolectric.enabledSdks', enabledSdks
+    systemProperty 'tradegate.shots', layout.buildDirectory.dir('shots').get().asFile.absolutePath
+    outputs.dir(layout.buildDirectory.dir('shots'))
+}

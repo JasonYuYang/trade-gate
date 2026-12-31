@@ -1,0 +1,289 @@
+package tw.tradegate.core.board;
+
+import static org.junit.Assert.*;
+
+import org.json.JSONArray;
+import org.junit.Before;
+import org.junit.Test;
+
+import tw.tradegate.core.Fakes;
+import tw.tradegate.core.Holding;
+import tw.tradegate.core.Http;
+import tw.tradegate.core.Settings;
+import tw.tradegate.core.data.CalendarStore;
+import tw.tradegate.core.data.CoinStore;
+import tw.tradegate.core.data.FakeBinance;
+import tw.tradegate.core.data.Refresher;
+import tw.tradegate.core.data.Snapshot;
+import tw.tradegate.rules.Allocator;
+import tw.tradegate.rules.Direction;
+import tw.tradegate.rules.DrawdownLines;
+import tw.tradegate.rules.Market;
+import tw.tradegate.rules.Strategy;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
+
+public class BoardTest {
+    static final long NOW = Instant.parse("2026-12-30T00:02:00Z").toEpochMilli();
+    static final long DAY = FakeBinance.DAY;
+    /** 最後一根已收盤日線的開盤時間。 */
+    static final long LAST = Math.floorDiv(NOW, DAY) * DAY - DAY;
+
+    final Fakes.FakeClock clock = new Fakes.FakeClock();
+    final Fakes.MemoryKv kv = new Fakes.MemoryKv();
+    final FakeBinance fake = new FakeBinance(clock);
+    final Settings settings = new Settings(kv);
+    /** 緩漲或緩跌、最後一天突破的幣。 */
+    final Set<String> up = new TreeSet<>(), down = new TreeSet<>();
+
+    @Before
+    public void setUp() {
+        clock.now = NOW;
+        settings.setEquity(10_000.0);
+    }
+
+    /** 每天 0.1% 的趨勢，最後一天再多走 3%。 */
+    static double close(long open, int sign) {
+        return 100 * Math.pow(1.001, sign * (open - LAST) / (double) DAY) * (open >= LAST ? 1 + sign * 0.03 : 1);
+    }
+
+    Http market() {
+        return url -> {
+            Http.Response r = fake.get(url);
+            if (r.code != 200 || !url.contains("/klines")) return r;
+            String symbol = url.replaceAll(".*symbol=([A-Z]+).*", "$1");
+            int sign = up.contains(symbol) ? 1 : down.contains(symbol) ? -1 : 0;
+            if (sign == 0) return r;
+            JSONArray a = new JSONArray(r.body);
+            for (int i = 0; i < a.length(); i++) {
+                JSONArray k = a.getJSONArray(i);
+                double c = close(k.getLong(0), sign);
+                k.put(1, String.valueOf(c)).put(2, String.valueOf(c * 1.001)).put(3, String.valueOf(c * 0.999))
+                        .put(4, String.valueOf(c));
+            }
+            return new Http.Response(200, a.toString());
+        };
+    }
+
+    Board board(Board.Book book, String... symbols) {
+        CoinStore store = new CoinStore(kv, clock);
+        CalendarStore cal = new CalendarStore(kv);
+        new Refresher(store, cal, market(), clock).refresh(List.of(symbols), clock.now + 300_000, new CoinStore.Run());
+        return Board.build(Snapshot.load(store, cal, List.of(symbols)), settings, book);
+    }
+
+    Board board(String... symbols) {
+        return board(Board.Book.none(settings.equity()), symbols);
+    }
+
+    void price(double p, String... symbols) {
+        for (String s : symbols) fake.prices.put(s, String.valueOf(p));
+    }
+
+    static Holding holding(String symbol, Direction d, double stop, long at) {
+        return new Holding("id", symbol, Strategy.MID, d == Direction.LONG ? Market.SPOT : Market.FUTURES, d,
+                100, 1, stop, 0.005, 100, at, at);
+    }
+
+    static Board.Book book(Holding... hs) {
+        Allocator.Account a = new Allocator.Account();
+        a.equity = 10_000.0;
+        for (Holding h : hs) {
+            a.openRisk += h.risk;
+            a.cashUsed += h.cashUsed;
+            a.heldSymbols.add(h.symbol);
+        }
+        return new Board.Book(List.of(hs), a, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL,
+                DrawdownLines.Level.NORMAL);
+    }
+
+    static List<String> symbols(List<Board.Row> rows) {
+        return rows.stream().map(Board.Row::symbol).collect(Collectors.toList());
+    }
+
+    @Test
+    public void spotSignalGetsASize() {
+        up.add("SOLUSDT");
+        price(103, "SOLUSDT");
+        Board b = board("SOLUSDT", "XRPUSDT");
+        Plan p = b.rows.get(0).mid;
+        assertEquals(Plan.Verdict.OPEN, p.verdict);
+        assertEquals(Market.SPOT, p.signal.market);
+        assertEquals(1, p.slot.size.leverage);
+        assertTrue(p.slot.size.lossAtStop <= 10_000 * 0.005);
+        assertEquals(Plan.Verdict.NO_OPEN, b.rows.get(1).mid.verdict);
+        assertEquals(Plan.Verdict.NOT_APPLICABLE, b.rows.get(1).shortTerm.verdict);
+        assertEquals(1, b.openCount());
+        assertEquals(Board.Freshness.FRESH, b.freshness);
+        assertEquals(NOW, b.dataAt);
+    }
+
+    @Test
+    public void quotaFollowsWatchlistOrder() {
+        String[] all = {"SOLUSDT", "BNBUSDT", "SUIUSDT", "XRPUSDT", "DOGEUSDT"};
+        for (String s : all) up.add(s);
+        price(103, all);
+        settings.setEquity(100_000.0); // 現金夠，單看風險額度：每筆 0.5% 最多 4 筆
+        settings.setRisk(0.005);
+        Board b = board(all);
+        List<String> blocked = new ArrayList<>();
+        for (Board.Row r : b.rows) if (!r.mid.canOpen()) blocked.add(r.symbol() + r.mid.slot.outcome);
+        assertEquals(List.of("DOGEUSDTQUOTA_FULL"), blocked);
+        assertEquals(Plan.Verdict.NO_OPEN, b.rows.get(4).mid.verdict);
+    }
+
+    @Test
+    public void chasingIsRefusedAndMissingEquityIsNot() {
+        up.add("SOLUSDT");
+        price(110, "SOLUSDT");
+        assertEquals(Plan.Verdict.NO_OPEN, board("SOLUSDT").rows.get(0).mid.verdict);
+        assertFalse(board("SOLUSDT").rows.get(0).mid.blocks.isEmpty());
+        // 沒填總資金：訊號照樣判斷，只是沒有倉位
+        clock.now += 60_000 * 30;
+        price(103, "SOLUSDT");
+        settings.setEquity(null);
+        Plan p = board("SOLUSDT").rows.get(0).mid;
+        assertEquals(Plan.Verdict.OPEN, p.verdict);
+        assertNull(p.slot.size);
+    }
+
+    /** 合約價格讀不到：訊號照樣顯示，不拿現貨價代替。 */
+    @Test
+    public void missingFuturesPriceIsUnknown() {
+        down.add("BTCUSDT");
+        price(97, "BTCUSDT");
+        fake.override.put("fapi.binance.com", new Http.Response(451, "{}"));
+        Plan p = board("BTCUSDT").rows.get(0).mid;
+        assertEquals(Direction.SHORT, p.signal.direction);
+        assertEquals(Plan.Verdict.UNKNOWN, p.verdict);
+        assertTrue(p.priceMissing);
+        assertNull(p.price);
+    }
+
+    @Test
+    public void altcoinShortIsRefused() {
+        down.add("SOLUSDT");
+        Plan p = board("SOLUSDT").rows.get(0).mid;
+        assertEquals(Plan.Verdict.NO_OPEN, p.verdict);
+        assertEquals(tw.tradegate.rules.CoinCheck.Kind.ALT_NO_SHORT, p.signal.kind);
+    }
+
+    @Test
+    public void heldCoinIsNotOpenedAgainAndComesFirst() {
+        up.add("SOLUSDT");
+        up.add("BNBUSDT");
+        price(103, "SOLUSDT", "BNBUSDT");
+        Board b = board(book(holding("SOLUSDT", Direction.LONG, 90, NOW - 10 * DAY)), "XRPUSDT", "BNBUSDT", "SOLUSDT");
+        assertEquals(List.of("SOLUSDT", "BNBUSDT", "XRPUSDT"), symbols(b.byUrgency()));
+        assertEquals(List.of("XRPUSDT", "BNBUSDT", "SOLUSDT"), symbols(b.rows));
+        assertEquals(Allocator.Outcome.ALREADY_HELD, b.rows.get(2).mid.slot.outcome);
+        assertEquals(1, b.holdingCount);
+        assertEquals(0.005, b.openRisk, 0);
+        assertEquals(1, b.openCount());
+        assertTrue(b.byUrgency().get(0).needsAction());
+    }
+
+    StopAdvice advice(Holding h) {
+        return board(book(h), h.symbol).rows.get(0).stops.get(0);
+    }
+
+    @Test
+    public void stopOnlyMovesInFavour() {
+        up.add("SOLUSDT");
+        StopAdvice move = advice(holding("SOLUSDT", Direction.LONG, 90, NOW - 10 * DAY));
+        assertEquals(StopAdvice.Action.MOVE, move.action);
+        // 通道中點：20 天前後收盤的最高（最後一天）與最低
+        double mid = (close(LAST, 1) + close(LAST - 19 * DAY, 1)) / 2;
+        assertEquals(mid, move.to, 1e-6);
+        // 已經比今天算出來的高：不往下移
+        StopAdvice keep = advice(holding("SOLUSDT", Direction.LONG, mid + 0.5, NOW - DAY / 2));
+        assertEquals(StopAdvice.Action.KEEP, keep.action);
+        assertEquals(mid + 0.5, keep.to, 0);
+        // 照畫面取整後的價格掛單，不會每天叫你再移一次
+        assertEquals(StopAdvice.Action.KEEP, advice(holding("SOLUSDT", Direction.LONG, mid - 0.005, NOW - DAY / 2)).action);
+        // 進場後還沒有新的收盤
+        assertEquals(StopAdvice.Action.KEEP, advice(holding("SOLUSDT", Direction.LONG, 90, NOW)).action);
+    }
+
+    @Test
+    public void touchedOrPassedStop() {
+        up.add("SOLUSDT");
+        // 止損掛了十天，期間的最低價到過它
+        assertEquals(StopAdvice.Action.MAYBE_HIT,
+                advice(holding("SOLUSDT", Direction.LONG, close(LAST - 9 * DAY, 1), NOW - 10 * DAY)).action);
+        // 盤整的幣：中點 103，收盤在下面就掛不出去
+        double last = 100 + (LAST / DAY) % 7;
+        StopAdvice flat = advice(holding("XRPUSDT", Direction.LONG, 90, NOW - DAY / 2));
+        assertEquals(last <= 103 ? StopAdvice.Action.EXIT_NOW : StopAdvice.Action.MOVE, flat.action);
+        assertEquals(103, flat.to, 1e-9);
+        // 長期持有沒有止損
+        Holding lt = new Holding("x", "BTCUSDT", Strategy.LONG_TERM, Market.SPOT, Direction.LONG, 100, 10,
+                Double.NaN, 0, 1000, NOW - DAY, NOW - DAY);
+        Board.Row r = board(book(lt), "BTCUSDT").rows.get(0);
+        assertEquals(StopAdvice.Action.NONE, r.stops.get(0).action);
+        assertEquals(10 * 100.5 / 10_000, r.longShare, 1e-12);
+        assertNotNull(r.longAdvice);
+    }
+
+    /** 一個幣讀不到，其他幣照常；過期後不沿用舊訊號，持倉也不說「不用動」。 */
+    @Test
+    public void failuresStayLocalAndOldDataGivesNoSignal() {
+        up.add("SOLUSDT");
+        price(103, "SOLUSDT");
+        fake.override.put("symbol=XRPUSDT", null);
+        Board b = board("SOLUSDT", "XRPUSDT");
+        assertEquals(Plan.Verdict.OPEN, b.rows.get(0).mid.verdict);
+        assertEquals(Plan.Verdict.NO_DATA, b.rows.get(1).mid.verdict);
+        assertEquals(Board.Freshness.STALE, b.freshness);
+
+        fake.override.put("binance", null);
+        clock.now += DAY;
+        Board old = board(book(holding("SOLUSDT", Direction.LONG, 90, NOW - DAY)), "SOLUSDT");
+        assertEquals(Plan.Verdict.NO_DATA, old.rows.get(0).mid.verdict);
+        assertEquals(StopAdvice.Action.NO_DATA, old.rows.get(0).stops.get(0).action);
+        assertEquals(Board.Freshness.STALE, old.freshness);
+        assertTrue(old.lastRunFailed);
+        assertEquals("資料時間是真的讀到的那次", NOW, old.dataAt);
+    }
+
+    @Test
+    public void nothingLoadedYet() {
+        fake.override.put("binance", null);
+        Board b = board("SOLUSDT");
+        assertEquals(Board.Freshness.EMPTY, b.freshness);
+        assertEquals(0, b.dataAt);
+    }
+
+    /** 下架的幣不會讓整個畫面一直顯示「資料已舊」。 */
+    @Test
+    public void delistedCoinIsNotStale() {
+        fake.statuses.put("XRPUSDT", "BREAK");
+        Board b = board("SOLUSDT", "XRPUSDT");
+        assertEquals(Board.Freshness.FRESH, b.freshness);
+        assertEquals(Plan.Verdict.NO_DATA, b.rows.get(1).mid.verdict);
+    }
+
+    @Test
+    public void stopLineBlocksEverything() {
+        up.add("SOLUSDT");
+        price(103, "SOLUSDT");
+        Board.Book b = new Board.Book(List.of(), book().account, DrawdownLines.Level.STOP, DrawdownLines.Level.NORMAL,
+                DrawdownLines.Level.NORMAL);
+        assertEquals(Plan.Verdict.NO_OPEN, board(b, "SOLUSDT").rows.get(0).mid.verdict);
+    }
+
+    @Test
+    public void settingsSurviveAndIgnoreGarbage() {
+        settings.setRisk(0.003);
+        assertEquals(0.003, new Settings(kv).risk(), 0);
+        kv.put("set.risk", "abc");
+        kv.put("set.equity", "NaN");
+        assertEquals(0.005, new Settings(kv).risk(), 0);
+        assertNull(new Settings(kv).equity());
+    }
+}

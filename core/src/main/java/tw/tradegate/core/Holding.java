@@ -17,11 +17,12 @@ public final class Holding {
     public final double risk;
     /** 現貨是買進金額加手續費，合約是保證金加手續費。 */
     public final double cashUsed;
-    /** 進場時間（UTC 毫秒）。 */
-    public final long openedAt;
+    /** 進場時間、目前這個止損設定的時間（UTC 毫秒）。 */
+    public final long openedAt, stopSetAt;
 
     public Holding(String id, String symbol, Strategy strategy, Market market, Direction direction,
-                   double entry, double qty, double stop, double risk, double cashUsed, long openedAt) {
+                   double entry, double qty, double stop, double risk, double cashUsed, long openedAt,
+                   long stopSetAt) {
         this.id = id;
         this.symbol = symbol;
         this.strategy = strategy;
@@ -33,6 +34,7 @@ public final class Holding {
         this.risk = risk;
         this.cashUsed = cashUsed;
         this.openedAt = openedAt;
+        this.stopSetAt = stopSetAt;
     }
 
     public double notional() {
