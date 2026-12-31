@@ -17,9 +17,9 @@ public final class ImportReport {
         public final String id, symbol;
         public final Why why;
 
-        Conflict(Trade t, Why why) {
-            this.id = t.id;
-            this.symbol = t.symbol;
+        Conflict(String id, String symbol, Why why) {
+            this.id = id;
+            this.symbol = symbol;
             this.why = why;
         }
     }
@@ -30,7 +30,11 @@ public final class ImportReport {
     /** 檔案裡的觀察清單片段，原封不動；沒有就是 null。帳本不解讀它。 */
     public final String watchlist;
 
-    ImportReport(int added, int same, List<Conflict> conflicts, String watchlist) {
+    /** 匯入後，避險空單會超過現貨的幣（匯入前沒有的）。 */
+    public final List<String> uncovered;
+
+    ImportReport(int added, int same, List<Conflict> conflicts, List<String> uncovered, String watchlist) {
+        this.uncovered = Collections.unmodifiableList(new ArrayList<>(uncovered));
         this.added = added;
         this.same = same;
         this.conflicts = Collections.unmodifiableList(new ArrayList<>(conflicts));

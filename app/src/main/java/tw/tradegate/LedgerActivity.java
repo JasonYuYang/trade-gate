@@ -11,6 +11,8 @@ import android.widget.Toast;
 import tw.tradegate.core.board.Board;
 import tw.tradegate.core.board.StopAdvice;
 import tw.tradegate.core.board.Words;
+import tw.tradegate.core.ledger.Exposure;
+import tw.tradegate.core.ledger.Hedge;
 import tw.tradegate.core.ledger.Ledger;
 import tw.tradegate.core.ledger.LedgerException;
 import tw.tradegate.core.ledger.LedgerWords;
@@ -44,6 +46,9 @@ public class LedgerActivity extends BaseActivity {
         final List<Trade> open = new ArrayList<>(), closed = new ArrayList<>();
         final Map<String, StopAdvice> advice = new HashMap<>();
         final Map<String, Long> due = new HashMap<>();
+        final Map<String, Exposure> hedged = new java.util.LinkedHashMap<>();
+        final List<Hedge> pastHedges = new ArrayList<>();
+        final Map<String, Board.Row> rows = new HashMap<>();
         /** 長期的單：今天的狀態，和什麼時候賣。 */
         final Map<String, String> words = new HashMap<>(), sell = new HashMap<>();
         final List<Stats> stats = new ArrayList<>();
@@ -86,7 +91,11 @@ public class LedgerActivity extends BaseActivity {
             Ledger l = app.ledger();
             p.lost = l.lossUnconfirmed();
             for (Trade t : l.trades()) (t.isOpen() ? p.open : p.closed).add(t);
+            p.hedged.putAll(l.exposures());
+            for (Hedge h : l.hedges()) if (!h.isOpen()) p.pastHedges.add(h);
+            p.pastHedges.sort(Comparator.comparingLong((Hedge h) -> h.closedAt).reversed());
             for (Board.Row r : board.rows) {
+                p.rows.put(r.symbol(), r);
                 for (StopAdvice a : r.stops) {
                     p.advice.put(a.holding.id, a);
                     if (a.action == StopAdvice.Action.NONE) {
@@ -128,7 +137,7 @@ public class LedgerActivity extends BaseActivity {
                 Ui.button(this, "＋ 記一筆", true, () -> startActivity(new Intent(this, TradeActivity.class))),
                 Ui.button(this, "匯出、匯入", false, () -> startActivity(new Intent(this, TransferActivity.class)))),
                 Ui.gap(this, 8));
-        if (p.open.isEmpty() && p.closed.isEmpty()) {
+        if (p.open.isEmpty() && p.closed.isEmpty() && p.hedged.isEmpty() && p.pastHedges.isEmpty()) {
             LinearLayout c = Ui.card(this);
             c.addView(Ui.heading(this, "還沒有單"));
             c.addView(Ui.body(this, "照今天的計畫記第一筆，之後這裡會算賺賠、回撤和停手線。"), Ui.gap(this, 6));
@@ -139,13 +148,19 @@ public class LedgerActivity extends BaseActivity {
         // 停手最重要，放在最前面
         for (Stats s : p.stats) if (s.level == DrawdownLines.Level.STOP) content.addView(halted(s, p), Ui.gap(this, 10));
 
+        if (!p.hedged.isEmpty()) section("避險（現貨加空單）");
+        for (Exposure e : p.hedged.values()) content.addView(hedged(e, p), Ui.gap(this, 8));
+
         section("未結束（" + p.open.size() + "）");
         if (p.open.isEmpty()) content.addView(Ui.note(this, "目前沒有持倉。"), Ui.gap(this, 4));
         for (Trade t : p.open) content.addView(open(t, p), Ui.gap(this, 8));
+        if (p.hedged.isEmpty()) content.addView(Ui.note(this, HedgeText.HOW), Ui.gap(this, 6));
 
         section("成績");
         content.addView(Ui.note(this, LedgerWords.R_MEANING), Ui.gap(this, 4));
         for (Stats s : p.stats) content.addView(stats(s), Ui.gap(this, 8));
+
+        if (!p.pastHedges.isEmpty()) pastHedges(p);
 
         section("已出場（" + p.closed.size() + "）");
         if (p.closed.isEmpty()) content.addView(Ui.note(this, "還沒有出場的單。"), Ui.gap(this, 4));
@@ -210,9 +225,79 @@ public class LedgerActivity extends BaseActivity {
         // 今天要做的那一件用藍底
         boolean leave = a != null && (a.action == StopAdvice.Action.EXIT_NOW || a.action == StopAdvice.Action.MAYBE_HIT);
         View exit = act("出場", t, TradeActivity.CLOSE, leave), note = act("備註", t, TradeActivity.NOTE, false);
-        c.addView(t.currentStop() == null ? LedgerUi.buttons(this, exit, note)
+        View hedge = Ui.button(this, "避險", false, () -> startActivity(HedgeActivity.open(this, t.symbol)));
+        hedge.setContentDescription(Words.base(t.symbol) + " 避險");
+        c.addView(t.currentStop() == null ? LedgerUi.buttons(this, exit, hedge, note)
                 : LedgerUi.buttons(this, act("移動止損", t, TradeActivity.MOVE, a != null && a.action == StopAdvice.Action.MOVE), exit, note), Ui.gap(this, 10));
         return c;
+    }
+
+    // ---- 避險 ----
+
+    private LinearLayout hedged(Exposure e, Page p) {
+        LinearLayout c = Ui.card(this);
+        Board.Row row = p.rows.get(e.symbol);
+        Double price = row == null ? null : row.coin.price.value;
+        c.addView(Ui.heading(this, Words.base(e.symbol) + "　" + HedgeText.net(e)));
+        if (row != null && row.hedgeTrouble() || e.uncovered().signum() > 0) c.addView(Ui.warn(this, "⚠ " + Words.hedge(e, price)), Ui.gap(this, 4));
+        c.addView(Ui.pair(this, "長期現貨", Words.coins(e.spot) + " 顆"), Ui.gap(this, 6));
+        if (e.midSpot.signum() > 0) c.addView(Ui.pair(this, "中期現貨", Words.coins(e.midSpot) + " 顆"));
+        c.addView(Ui.pair(this, "避險空單", Words.coins(e.hedged) + " 顆"));
+        if (e.signalShort.signum() > 0) c.addView(Ui.pair(this, "訊號空單", Words.coins(e.signalShort) + " 顆"));
+        if (e.pledged.signum() > 0) c.addView(Ui.pair(this, "押著的幣（現貨的一部分）", Words.coins(e.pledged) + " 顆"));
+        if (price == null) {
+            c.addView(Ui.note(this, "現價未取得，算不出賺賠。"), Ui.gap(this, 4));
+        } else {
+            BigDecimal now = BigDecimal.valueOf(price), spot = e.spotPnl(now), hedge = e.hedgePnl(now), all = spot.add(hedge);
+            c.addView(Ui.pair(this, "現貨賺賠", LedgerWords.money(spot), LedgerUi.tone(spot.signum())));
+            c.addView(Ui.pair(this, "避險賺賠", LedgerWords.money(hedge), LedgerUi.tone(hedge.signum())));
+            c.addView(Ui.pair(this, "合計", LedgerWords.money(all), LedgerUi.tone(all.signum())));
+            c.addView(Ui.note(this, "照現貨價 " + Words.price(price) + " 估算，合約的價格會差一點。"), Ui.gap(this, 2));
+        }
+        for (Hedge.Kind k : Hedge.Kind.values()) {
+            BigDecimal liq = e.liquidation(k);
+            if (liq != null) c.addView(Ui.pair(this, (k == Hedge.Kind.COIN ? "幣本位" : "USDT 本位") + "強平價（估算）", price(liq)));
+        }
+        if (e.signalShort.signum() > 0) c.addView(Ui.note(this, HedgeText.SAME_POSITION), Ui.gap(this, 4));
+        for (Hedge h : e.hedges) {
+            c.addView(Ui.hairline(this), Ui.gap(this, 10));
+            c.addView(Ui.body(this, (h.kind == Hedge.Kind.COIN ? "幣本位 " : "USDT 本位 ") + HedgeText.size(h)), Ui.gap(this, 8));
+            c.addView(Ui.pair(this, "進場價", price(h.entry)));
+            c.addView(Ui.pair(this, "保證金", HedgeText.margin(h)));
+            c.addView(Ui.pair(this, "漲到多少就收掉", h.closeAbove == null ? "沒填" : price(h.closeAbove)));
+            c.addView(Ui.pair(this, "資金費", HedgeText.funding(h)));
+            c.addView(Ui.pair(this, "進場時間", LedgerWords.when(h.openedAt, p.now, zone)));
+            if (h.beyondSpot) c.addView(Ui.warn(this, "開的時候超過現貨"), Ui.gap(this, 2));
+            if (!h.note.isEmpty()) c.addView(Ui.note(this, "備註：" + h.note), Ui.gap(this, 4));
+            View close = Ui.button(this, "平倉", false, () -> startActivity(HedgeActivity.close(this, h.id)));
+            close.setContentDescription(Words.base(h.symbol) + " 避險平倉");
+            View edit = Ui.button(this, "修改", false, () -> startActivity(HedgeActivity.edit(this, h.id)));
+            edit.setContentDescription(Words.base(h.symbol) + " 修改避險");
+            c.addView(LedgerUi.buttons(this, close, edit), Ui.gap(this, 8));
+        }
+        return c;
+    }
+
+    /** 避險的成績另外列：混進勝率和連虧會誤觸停手線，不列又會看不到賠了多少。 */
+    private void pastHedges(Page p) {
+        section("已平倉的避險（" + p.pastHedges.size() + "）");
+        LinearLayout c = Ui.card(this);
+        BigDecimal sum = BigDecimal.ZERO;
+        for (Hedge h : p.pastHedges) sum = sum.add(h.usdt(h.pnl(), h.exit));
+        c.addView(Ui.pair(this, "賺賠合計", LedgerWords.money(sum), LedgerUi.tone(sum.signum())));
+        c.addView(Ui.note(this, "不算進勝率、連虧和停手線。要和現貨的賺賠一起看。"), Ui.gap(this, 2));
+        for (Hedge h : p.pastHedges) {
+            BigDecimal pnl = h.usdt(h.pnl(), h.exit);
+            c.addView(Ui.hairline(this), Ui.gap(this, 8));
+            c.addView(Ui.body(this, Words.base(h.symbol) + "　" + (h.kind == Hedge.Kind.COIN ? "幣本位 " : "USDT 本位 ") + HedgeText.size(h)), Ui.gap(this, 6));
+            c.addView(LedgerUi.result(this, LedgerWords.money(pnl), pnl.signum()));
+            c.addView(Ui.note(this, "進場 " + price(h.entry) + "　" + LedgerWords.when(h.openedAt, p.now, zone)), Ui.gap(this, 4));
+            c.addView(Ui.note(this, (h.liquidated ? "被強平 " : "平倉 ") + price(h.exit) + "　" + LedgerWords.when(h.closedAt, p.now, zone)));
+            c.addView(Ui.note(this, "資金費：" + HedgeText.funding(h)));
+            if (h.beyondSpot) c.addView(Ui.warn(this, "開的時候超過現貨"), Ui.gap(this, 2));
+            if (!h.note.isEmpty()) c.addView(Ui.note(this, "備註：" + h.note), Ui.gap(this, 2));
+        }
+        content.addView(c, Ui.gap(this, 8));
     }
 
     private View act(String name, Trade t, String mode, boolean primary) {

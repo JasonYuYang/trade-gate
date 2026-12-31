@@ -1,0 +1,116 @@
+package tw.tradegate.core.ledger;
+
+import tw.tradegate.rules.Direction;
+import tw.tradegate.rules.Strategy;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * 一個幣現在的現貨和空單合起來看。
+ *
+ * 能拿來抵的只有長期現貨：中期現貨碰到止損就會賣掉。押在幣本位的幣本來就是長期現貨的一部分，不另外加。
+ */
+public final class Exposure {
+    /** 買進時會扣手續費，現貨常常比整數少一點；差這麼少不算沒有現貨。 */
+    private static final BigDecimal TOLERANCE = new BigDecimal("0.005");
+
+    public final String symbol;
+    /** 長期現貨、中期現貨、照訊號開的空單，各幾顆。 */
+    public final BigDecimal spot, midSpot, signalShort;
+    /** 未平倉的避險空單合計幾顆、押了幾顆幣。 */
+    public final BigDecimal hedged, pledged;
+    public final List<Hedge> hedges;
+    private final List<Trade> longTerm;
+
+    Exposure(String symbol, Collection<Trade> trades, Collection<Hedge> all) {
+        this.symbol = symbol;
+        BigDecimal s = BigDecimal.ZERO, m = s, n = s, h = s, p = s;
+        List<Trade> lots = new ArrayList<>();
+        for (Trade t : trades) {
+            if (!t.isOpen() || !t.symbol.equals(symbol)) continue;
+            if (t.strategy == Strategy.LONG_TERM) {
+                s = s.add(t.qty);
+                lots.add(t);
+            } else if (t.direction == Direction.LONG) {
+                m = m.add(t.qty);
+            } else {
+                n = n.add(t.qty);
+            }
+        }
+        List<Hedge> open = new ArrayList<>();
+        for (Hedge x : all) {
+            if (!x.isOpen() || !x.symbol.equals(symbol)) continue;
+            open.add(x);
+            h = h.add(x.coins());
+            if (x.kind == Hedge.Kind.COIN) p = p.add(x.margin);
+        }
+        spot = s;
+        midSpot = m;
+        signalShort = n;
+        hedged = h;
+        pledged = p;
+        longTerm = Collections.unmodifiableList(lots);
+        hedges = Collections.unmodifiableList(open);
+    }
+
+    /** 有幾顆避險空單沒有現貨可以抵；沒有是 0。 */
+    public BigDecimal uncovered() {
+        BigDecimal over = hedged.subtract(spot);
+        return over.compareTo(hedged.multiply(TOLERANCE)) > 0 ? over : BigDecimal.ZERO;
+    }
+
+    /** 全部抵掉之後等於持有幾顆；負的是淨空。 */
+    public BigDecimal net() {
+        return spot.add(midSpot).subtract(hedged).subtract(signalShort);
+    }
+
+    private List<Hedge> of(Hedge.Kind k) {
+        List<Hedge> out = new ArrayList<>();
+        for (Hedge h : hedges) if (h.kind == k) out.add(h);
+        return out;
+    }
+
+    /** 這種合約合起來的強平價（估算）；沒有單或不會強平是 null。 */
+    public BigDecimal liquidation(Hedge.Kind k) {
+        return Hedge.liquidation(of(k));
+    }
+
+    /** 價格到這裡時，這種合約是不是已經被強平。 */
+    public boolean dead(Hedge.Kind k, BigDecimal price) {
+        BigDecimal liq = liquidation(k);
+        return liq != null && price.compareTo(liq) >= 0;
+    }
+
+    public boolean dead(BigDecimal price) {
+        return dead(Hedge.Kind.USDT, price) || dead(Hedge.Kind.COIN, price);
+    }
+
+    /** 已經漲到使用者自己設的「收掉」價。 */
+    public boolean pastPlan(BigDecimal price) {
+        for (Hedge h : hedges) if (h.closeAbove != null && price.compareTo(h.closeAbove) >= 0) return true;
+        return false;
+    }
+
+    /** 避險空單現在平掉的賺賠，換成 USDT。 */
+    public BigDecimal hedgePnl(BigDecimal price) {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (Hedge h : hedges) sum = sum.add(h.usdt(h.pnl(price, dead(h.kind, price)), price));
+        return sum;
+    }
+
+    /** 長期現貨現在賣掉的賺賠。 */
+    public BigDecimal spotPnl(BigDecimal price) {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (Trade t : longTerm) sum = sum.add(t.pnlAt(price));
+        return sum;
+    }
+
+    /** 價格到 price 時，長期現貨加避險空單一共值多少 USDT。 */
+    public BigDecimal value(BigDecimal price) {
+        return spot.multiply(price).add(hedgePnl(price));
+    }
+}

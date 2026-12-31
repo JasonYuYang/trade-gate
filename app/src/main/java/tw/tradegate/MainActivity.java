@@ -93,6 +93,7 @@ public class MainActivity extends BaseActivity {
         String status = Words.status(b, busy, zone);
         content.addView(Ui.status(this, status, Words.statusIsWarning(b, busy)));
         LinearLayout sum = Ui.card(this);
+        for (String s : Words.hedgeTrouble(b)) sum.addView(Ui.warn(this, "⚠ " + s));
         sum.addView(Ui.headline(this, Words.today(b)));
         String longTerm = Words.longTermToday(b);
         if (longTerm != null) sum.addView(Ui.body(this, longTerm), Ui.gap(this, 4));
@@ -197,7 +198,8 @@ public class MainActivity extends BaseActivity {
         head.addView(right, rp);
         words.addView(head);
         if (beside) words = left;
-        for (StopAdvice s : r.stops) words.addView(Ui.warn(this, Face.stopWords(s, r, false)), Ui.gap(this, 4));
+        for (StopAdvice s : r.stops) words.addView(Face.calm(s, r) ? Ui.body(this, Face.stopWords(s, r, false)) : Ui.warn(this, Face.stopWords(s, r, false)), Ui.gap(this, 4));
+        if (r.hedge != null) words.addView(r.hedgeTrouble() ? Ui.warn(this, Words.hedge(r)) : Ui.body(this, Words.hedge(r)), Ui.gap(this, 4));
         for (String reason : Words.explain(r, p)) words.addView(Ui.note(this, reason), Ui.gap(this, 2));
         if (Market.isMajor(r.symbol())) {
             Plan other = p == r.mid ? r.shortTerm : r.mid;

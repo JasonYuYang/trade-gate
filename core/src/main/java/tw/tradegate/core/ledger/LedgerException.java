@@ -20,6 +20,10 @@ public final class LedgerException extends RuntimeException {
         /** 這個幣已經有持倉。 */
         ALREADY_OPEN,
         NOT_FOUND, ALREADY_CLOSED,
+        /** 避險的保證金太少，一開就會被強平。 */
+        HEDGE_MARGIN,
+        /** 平倉或賣出的數量比手上的多，或張數不是整數。 */
+        BAD_SIZE,
         /** 沒有達到停手線，不能重設回撤起點。 */
         NOT_HALTED,
         /** 檔案不是帳本，或裡面有不合理的資料。 */

@@ -45,6 +45,7 @@
 
         <activity android:name=".LedgerActivity" android:exported="false" />
         <activity android:name=".TradeActivity" android:exported="false" />
+        <activity android:name=".HedgeActivity" android:exported="false" />
         <activity android:name=".TransferActivity" android:exported="false" />
 
         <activity android:name=".PracticeActivity" android:exported="false" />

@@ -22,7 +22,8 @@ import java.util.Set;
  * 只用手機上的 org.json 也有的方法；getString 之類會偷偷轉型，所以自己檢查型別。
  */
 final class LedgerJson {
-    static final int VERSION = 1;
+    /** 版本 2 多了避險空單，也允許長期現貨和空單並存。用不到就還是寫 1，舊的 App 才讀得懂。 */
+    static final int VERSION = 2;
     static final String FORMAT = "trade-gate-ledger";
 
     private LedgerJson() {}
@@ -50,8 +51,13 @@ final class LedgerJson {
                     .put("drawdown", plain(r.drawdown)).put("lossStreak", r.lossStreak).put("trades", ids));
         }
         for (String k : b.backups) backups.put(k);
-        JSONObject o = new JSONObject().put("format", FORMAT).put("version", VERSION)
+        JSONObject o = new JSONObject().put("format", FORMAT).put("version", b.needsVersion2() ? 2 : 1)
                 .put("trades", trades).put("resets", resets);
+        if (!b.hedges.isEmpty()) {
+            JSONArray hedges = new JSONArray();
+            for (Hedge h : b.hedges) hedges.put(hedge(h));
+            o.put("hedges", hedges);
+        }
         if (backups.length() > 0) o.put("backups", backups);
         if (b.watchlist != null) o.put("watchlist", b.watchlist);
         return o;
@@ -72,6 +78,59 @@ final class LedgerJson {
                     .put("exitReason", t.exitReason.name());
         }
         return o;
+    }
+
+    private static JSONObject hedge(Hedge h) throws JSONException {
+        JSONObject o = new JSONObject().put("id", h.id).put("symbol", h.symbol).put("kind", h.kind.name())
+                .put("entry", h.entry.toPlainString()).put("size", h.size.toPlainString())
+                .put("margin", h.margin.toPlainString()).put("costRate", h.costRate.toPlainString())
+                .put("openedAt", h.openedAt).put("beyondSpot", h.beyondSpot).put("note", h.note);
+        if (h.face != null) o.put("face", h.face.toPlainString());
+        if (h.closeAbove != null) o.put("closeAbove", h.closeAbove.toPlainString());
+        if (h.funding.signum() > 0) o.put("fundingReceived", h.funding.toPlainString());
+        if (h.funding.signum() < 0) o.put("fundingPaid", h.funding.negate().toPlainString());
+        if (!h.isOpen()) {
+            o.put("exit", h.exit.toPlainString()).put("closedAt", h.closedAt.longValue()).put("liquidated", h.liquidated);
+        }
+        return o;
+    }
+
+    private static Hedge readHedge(JSONObject o) {
+        Hedge.Fields f = new Hedge.Fields();
+        f.id = text(o, "id");
+        f.symbol = text(o, "symbol");
+        if (f.id.trim().isEmpty() || !f.symbol.equals(Ledger.symbol(f.symbol))) throw bad("id or symbol");
+        f.kind = pick(Hedge.Kind.class, o, "kind");
+        f.entry = decimal(o, "entry");
+        f.size = decimal(o, "size");
+        f.margin = decimal(o, "margin");
+        f.costRate = decimal(o, "costRate");
+        if (f.costRate.compareTo(BigDecimal.ONE) >= 0) throw bad("costRate");
+        f.openedAt = time(o, "openedAt");
+        f.beyondSpot = flag(o, "beyondSpot");
+        f.note = text(o, "note");
+        if (o.has("face") != (f.kind == Hedge.Kind.COIN)) throw bad("face");
+        if (o.has("face")) f.face = decimal(o, "face");
+        if (o.has("closeAbove")) f.closeAbove = decimal(o, "closeAbove");
+        if (o.has("fundingReceived") && o.has("fundingPaid")) throw bad("funding");
+        if (o.has("fundingReceived")) f.funding = decimal(o, "fundingReceived");
+        if (o.has("fundingPaid")) f.funding = decimal(o, "fundingPaid").negate();
+        boolean closed = o.has("exit");
+        if (closed != o.has("closedAt") || closed != o.has("liquidated")) throw bad("half closed");
+        if (closed) {
+            f.exit = decimal(o, "exit");
+            f.closedAt = time(o, "closedAt");
+            f.liquidated = flag(o, "liquidated");
+            if (f.closedAt < f.openedAt) throw bad("closed before open");
+        }
+        Ledger.checkHedge(f);
+        return new Hedge(f);
+    }
+
+    private static boolean flag(JSONObject o, String name) {
+        Object v = o.opt(name);
+        if (!(v instanceof Boolean)) throw bad(name);
+        return (Boolean) v;
     }
 
     private static String plain(double v) {
@@ -106,6 +165,14 @@ final class LedgerJson {
             if (b.indexOf(t.id) >= 0) throw bad("duplicate id " + t.id);
             if (b.coinTaken(t)) throw bad("two open trades on " + t.symbol);
             b.trades.add(t);
+        }
+        if (o.has("hedges")) {
+            a = array(o, "hedges");
+            for (int i = 0; i < a.length(); i++) {
+                Hedge h = readHedge(object(a, i));
+                if (b.hedgeIndex(h.id) >= 0) throw bad("duplicate id " + h.id);
+                b.hedges.add(h); // 超過現貨不拒收：現貨先賣掉的狀態也要讀得回來
+            }
         }
         a = array(o, "resets");
         for (int i = 0; i < a.length(); i++) b.resets.add(readReset(object(a, i), b));

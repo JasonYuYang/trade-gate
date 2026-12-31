@@ -224,7 +224,7 @@ public class TransferTest {
     public void newerFileIsRejected() {
         L a = new L();
         a.ledger.open(mid("SOLUSDT"));
-        JSONObject o = new JSONObject(a.ledger.exportJson(null)).put("version", 2);
+        JSONObject o = new JSONObject(a.ledger.exportJson(null)).put("version", 3);
         o.remove("trades");
         L b = new L();
         rejects(Code.NEWER_VERSION, () -> b.ledger.importJson(o.toString()));

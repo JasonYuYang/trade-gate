@@ -62,6 +62,8 @@ public final class LedgerWords {
             case ALREADY_OPEN: return "這個幣已有未結束的單，不能再開第二筆";
             case NOT_FOUND: return "找不到這筆單";
             case ALREADY_CLOSED: return "這筆已經出場了";
+            case HEDGE_MARGIN: return "保證金太少，照這個數字一開就會被強平";
+            case BAD_SIZE: return "數量不對：不能比手上的多，幣本位要填整數張";
             case NOT_HALTED: return "目前沒有停手，不用重新開始";
             case BAD_FILE: return "這個檔案不是帳本，或內容不完整。手機上的帳本沒有動";
             default: return "帳本是新版 App 存的，請先更新 App。資料沒有動";
@@ -97,6 +99,7 @@ public final class LedgerWords {
             case STOP_PASSED: return "已越過止損，直接出場";
             case TARGET: return "到達目標";
             case REBALANCE: return "長期調整占比";
+            case HEDGE_LOSS: return "付掉幣本位避險虧的幣";
             default: return "自己決定出場";
         }
     }
@@ -193,6 +196,9 @@ public final class LedgerWords {
         for (ImportReport.Conflict c : r.conflicts) {
             out.add("・" + Words.base(c.symbol) + "：" + (c.why == ImportReport.Why.DIFFERENT ? "同一筆單，內容不同"
                     : "手機上已有這個幣未結束的單"));
+        }
+        for (String s : r.uncovered) {
+            out.add("注意：匯入後，" + Words.base(s) + " 的避險空單會比長期現貨多。多出來的部分不是避險");
         }
         return out;
     }

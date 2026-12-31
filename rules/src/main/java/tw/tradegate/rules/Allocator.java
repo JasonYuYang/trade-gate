@@ -11,7 +11,7 @@ import java.util.Set;
  * - 每筆占用的風險是「進場時的風險%（減半後）」，直到出場為止都不變，不因為止損移動而減少。
  * - 只有真的下得了的才占額度；資金不足跳過的不占。
  * - 風險額度一旦有一筆放不下，後面的都不開，就算後面的風險比較小也不插隊。
- * - 同一個幣已經有持倉（或這次已經分到），不再開第二筆。
+ * - 同一個幣已經有持倉（或這次已經分到），不再開第二筆。只有長期現貨的幣，做空不受這條限制。
  */
 public final class Allocator {
     private Allocator() {}
@@ -26,7 +26,10 @@ public final class Allocator {
         /** 中、短期持倉的風險合計（現貨加合約），以進場時的風險% 相加。 */
         public double openRisk;
         public double cashUsed, futuresNotionalUsed;
+        /** 有任何未結束部位的幣，含長期和避險。 */
         public Set<String> heldSymbols = new HashSet<>();
+        /** 上面那些裡，手上只有長期現貨（和抵得掉的避險）、所以照訊號做空還可以開的。 */
+        public Set<String> shortAllowed = new HashSet<>();
     }
 
     public static final class Candidate {
@@ -60,10 +63,12 @@ public final class Allocator {
     public static List<Slot> allocate(Account acc, List<Candidate> candidates) {
         List<Slot> out = new ArrayList<>();
         double risk = acc.openRisk, cash = acc.cashUsed, notional = acc.futuresNotionalUsed;
-        Set<String> held = new HashSet<>(acc.heldSymbols);
+        Set<String> given = new HashSet<>();
         boolean full = false;
         for (Candidate c : candidates) {
-            if (held.contains(c.symbol)) {
+            boolean held = acc.heldSymbols.contains(c.symbol)
+                    && !(c.direction == Direction.SHORT && acc.shortAllowed.contains(c.symbol));
+            if (held || given.contains(c.symbol)) {
                 out.add(new Slot(c, Outcome.ALREADY_HELD, null));
                 continue;
             }
@@ -95,7 +100,7 @@ public final class Allocator {
                 continue;
             }
             risk += c.risk;
-            held.add(c.symbol);
+            given.add(c.symbol);
             if (size != null) {
                 double fee = size.notional * c.market.cost() / 2;
                 cash += (c.market == Market.SPOT ? size.notional : size.margin) + fee;

@@ -159,6 +159,37 @@ public class JudgeTextTest {
         assertNull("資料不是今天的，不能說可以買", Words.longTermToday(m.app.board()));
     }
 
+    /** docs/hedge.md 驗收 1：套牢的長期現貨不擋訊號空單，首頁、清單、小工具說的一樣，記下去沒有違規。 */
+    @Test public void longTermSpotDoesNotHideAShortSignal() {
+        m.trend.put("BTCUSDT", -1);
+        m.app.settings.setEquity(100_000.0);
+        m.refresh();
+        tw.tradegate.core.ledger.OpenRequest q = new tw.tradegate.core.ledger.OpenRequest();
+        q.symbol = "BTCUSDT";
+        q.strategy = tw.tradegate.rules.Strategy.LONG_TERM;
+        q.direction = tw.tradegate.rules.Direction.LONG;
+        q.entry = new java.math.BigDecimal("120000");
+        q.qty = new java.math.BigDecimal("0.9");
+        q.equity = new java.math.BigDecimal("200000");
+        q.openedAt = m.now - 1000;
+        m.app.ledger().open(q);
+        Board b = m.app.board();
+        Board.Row r = m.row("BTCUSDT");
+        assertEquals(Plan.Verdict.OPEN, r.mid.verdict);
+        assertEquals("有 1 個幣可以開單", Words.today(b));
+        assertTrue(Words.counts(b), Words.counts(b).startsWith("可開 1・持倉 1"));
+        assertEquals("可開空", Tile.of(r, true).pill());
+        assertTrue(Tile.of(r, true).lines().toString(), Tile.of(r, true).lines().toString().contains("長期目標 0%，要賣出"));
+        assertEquals("可開空", Face.tight(r, true).get(1).text());
+        assertNull("資金夠：現貨用現價算", mid("BTCUSDT").none());
+        tw.tradegate.core.ledger.TradeForm f = tw.tradegate.core.ledger.TradeForm.from(r, tw.tradegate.rules.Strategy.MID, m.app.settings);
+        java.util.Map<String, Double> prices = java.util.Map.of("BTCUSDT", r.coin.price.value);
+        tw.tradegate.core.ledger.OpenRequest s = f.check(m.now, List.of("BTCUSDT"), f.filters(r.coin), m.app.ledger().account(null, prices)).request;
+        s.prices = prices;
+        assertEquals(List.of(), m.app.ledger().open(s).violations);
+        assertEquals("這個幣已經有空單，就不再叫人開", 0, m.app.board().openCount());
+    }
+
     @Test public void longTermSaysWhenToSell() {
         m.trend.put("BTCUSDT", 1);
         m.trend.put("ETHUSDT", -1);

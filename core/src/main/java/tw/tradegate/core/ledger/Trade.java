@@ -17,7 +17,9 @@ import java.util.List;
  * 賺賠、R 都從這裡的欄位現算，不另外存，免得兩邊對不上。
  */
 public final class Trade {
-    public enum ExitReason { STOP_HIT, STOP_PASSED, TARGET, MANUAL, REBALANCE }
+    public enum ExitReason { STOP_HIT, STOP_PASSED, TARGET, MANUAL, REBALANCE,
+        /** 幣本位避險虧掉的幣，從長期現貨扣掉。 */
+        HEDGE_LOSS }
 
     /** 止損在 at 這個時間變成 price。第一筆是初始止損。 */
     public static final class StopMove {

@@ -6,6 +6,12 @@ import org.json.JSONArray;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.math.BigDecimal;
+import tw.tradegate.core.ledger.Amounts;
+import tw.tradegate.core.ledger.Hedge;
+import tw.tradegate.core.ledger.HedgeRequest;
+import tw.tradegate.core.ledger.Ledger;
+import tw.tradegate.core.ledger.OpenRequest;
 import tw.tradegate.core.Fakes;
 import tw.tradegate.core.Holding;
 import tw.tradegate.core.Http;
@@ -224,6 +230,46 @@ public class BoardTest {
                 Double.NaN, 0, 1000, NOW - DAY, NOW - DAY);
         assertEquals("長期（現貨）：ETH 要賣出", Words.longTermToday(board(book(lt), "ETHUSDT")));
         assertNull(Words.longTermToday(board(book(), "ETHUSDT")));
+    }
+
+    /** 避險空單三種要處理的情況，各自都要跳出來；沒事的時候不吵。 */
+    @Test
+    public void hedgeTroubleIsRaisedForEachReason() {
+        Ledger l = new Ledger(new tw.tradegate.core.Fakes.MemoryKv(), () -> NOW);
+        OpenRequest q = new OpenRequest();
+        q.symbol = "BTCUSDT";
+        q.strategy = Strategy.LONG_TERM;
+        q.direction = Direction.LONG;
+        q.entry = new BigDecimal("100");
+        q.qty = new BigDecimal("10");
+        q.equity = new BigDecimal("10000");
+        q.openedAt = NOW - DAY;
+        l.open(q);
+        double price = board(book(), "BTCUSDT").rows.get(0).coin.price.value;
+        assertEquals("避險空單 5 顆", trouble(l, price, "5", 2, null, false));
+        assertEquals("避險空單可能已被強平，請到交易所確認", trouble(l, price * 0.8, "5", 0.1, null, true));
+        assertEquals("已漲到你設的價，照計畫該收掉避險空單", trouble(l, price * 0.9, "5", 2, price * 0.95, true));
+        assertEquals("避險空單比現貨多 5 顆，多的不是避險", trouble(l, price, "15", 2, null, true));
+    }
+
+    /** 開一筆避險、看這一列怎麼說，再平掉。margin 是名目的幾倍。 */
+    private String trouble(Ledger l, double entry, String size, double margin, Double above, boolean want) {
+        HedgeRequest h = new HedgeRequest();
+        h.symbol = "BTCUSDT";
+        h.kind = Hedge.Kind.USDT;
+        h.entry = Amounts.parse(Amounts.plain(entry));
+        h.size = new BigDecimal(size);
+        h.margin = Amounts.parse(Amounts.plain(entry * h.size.doubleValue() * margin));
+        h.closeAbove = above == null ? null : Amounts.parse(Amounts.plain(above));
+        h.openedAt = NOW - DAY;
+        Hedge made = l.openHedge(h);
+        Board.Book empty = book();
+        Board.Row r = board(new Board.Book(List.of(), empty.account, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL,
+                DrawdownLines.Level.NORMAL, l.exposures()), "BTCUSDT").rows.get(0);
+        l.closeHedge(made.id, null, h.entry, NOW, false);
+        assertEquals(want, r.hedgeTrouble());
+        assertEquals(want, r.needsAction());
+        return Words.hedge(r);
     }
 
     /** 拿來比的是收盤，不是現價：兩個數字都要寫出來，否則現價還沒到時像算錯。 */

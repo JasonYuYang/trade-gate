@@ -395,7 +395,7 @@ public class LedgerTest {
 
     @Test
     public void newerStorageIsNeverTouched() {
-        String newer = "{\"format\":\"trade-gate-ledger\",\"version\":2,\"what\":1}";
+        String newer = "{\"format\":\"trade-gate-ledger\",\"version\":3,\"what\":1}";
         l.kv.map.put("ledger", newer);
         rejects(Code.NEWER_VERSION, ledger::holdings);
         rejects(Code.NEWER_VERSION, () -> ledger.open(mid("SOLUSDT")));

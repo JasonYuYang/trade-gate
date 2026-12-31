@@ -4,6 +4,7 @@ import tw.tradegate.core.data.Calendar;
 import tw.tradegate.core.data.CoinData;
 import tw.tradegate.core.data.ErrorKind;
 import tw.tradegate.core.data.Part;
+import tw.tradegate.core.ledger.Exposure;
 import tw.tradegate.rules.Allocator;
 import tw.tradegate.rules.CoinCheck;
 import tw.tradegate.rules.Direction;
@@ -226,7 +227,10 @@ public final class Words {
 
     public static String openRiskFull(Board b) {
         if (!b.ledgerReadable) return openRisk(b);
-        if (b.holdingCount == 0) return "目前沒有持倉";
+        if (b.holdingCount == 0) {
+            for (Board.Row r : b.rows) if (r.hedge != null) return "除了避險空單，沒有其他持倉";
+            return "目前沒有持倉";
+        }
         return "持倉用掉的風險額度 " + percent(b.openRisk) + "，上限 " + percent(RuleConfig.TOTAL_RISK_CAP);
     }
 
@@ -300,6 +304,7 @@ public final class Words {
         switch (p.slot.outcome) {
             case ALREADY_HELD:
                 // 沒有持倉卻被擋，是因為同一天的中期訊號排在前面
+                if (r.hedge != null && r.hedge.uncovered().signum() > 0) return "避險空單比現貨多，先處理完";
                 return r.held() ? "這個幣已有持倉" : "中期已有訊號，同一個幣不開第二筆";
             case QUOTA_FULL: return "風險額度已滿（" + percent(RuleConfig.TOTAL_RISK_CAP) + "）";
             case INSUFFICIENT_FUNDS: return "資金不足，跳過";
@@ -314,7 +319,7 @@ public final class Words {
     public static String longTermToday(Board b) {
         List<String> sell = new ArrayList<>(), buy = new ArrayList<>();
         for (Board.Row r : b.rows) {
-            if (r.longAdvice == LongTerm.Advice.SELL_ALL) sell.add(base(r.symbol()));
+            if (r.longAdvice == LongTerm.Advice.SELL_ALL) sell.add(base(r.symbol()) + (r.hedge == null ? "" : "（先平避險空單）"));
             else if (r.longAdvice == LongTerm.Advice.ADJUST && r.longShare < r.check.longTerm.target
                     && r.block == CoinData.Block.NONE && b.longLevel != DrawdownLines.Level.STOP) buy.add(base(r.symbol()));
         }
@@ -322,6 +327,32 @@ public final class Words {
         return "長期（現貨）：" + (sell.isEmpty() ? "" : String.join("、", sell) + " 要賣出")
                 + (sell.isEmpty() || buy.isEmpty() ? "" : "；")
                 + (buy.isEmpty() ? "" : String.join("、", buy) + " 低於目標，可以買");
+    }
+
+    /** 避險空單要處理的事，每個幣一句；沒有是空的。 */
+    public static List<String> hedgeTrouble(Board b) {
+        List<String> out = new ArrayList<>();
+        for (Board.Row r : b.rows) if (r.hedgeTrouble()) out.add(base(r.symbol()) + " " + hedge(r));
+        return out;
+    }
+
+    /** 這個幣的避險狀態；沒有避險是 null。 */
+    public static String hedge(Board.Row r) {
+        return r.hedge == null ? null : hedge(r.hedge, r.coin.price.value);
+    }
+
+    public static String hedge(Exposure e, Double price) {
+        BigDecimal now = price == null ? null : BigDecimal.valueOf(price), over = e.uncovered();
+        if (now != null && e.dead(now)) return "避險空單可能已被強平，請到交易所確認";
+        if (over.signum() > 0) return "避險空單比現貨多 " + coins(over) + " 顆，多的不是避險";
+        if (now != null && e.pastPlan(now)) return "已漲到你設的價，照計畫該收掉避險空單";
+        return "避險空單 " + coins(e.hedged) + " 顆";
+    }
+
+    /** 幾顆幣：最多 6 位小數，去掉尾端的零。 */
+    public static String coins(BigDecimal v) {
+        BigDecimal s = v.setScale(6, RoundingMode.HALF_UP).stripTrailingZeros();
+        return (s.scale() < 0 ? s.setScale(0) : s).toPlainString();
     }
 
     /** 長期什麼時候賣；沒有開著的線是 null。 */

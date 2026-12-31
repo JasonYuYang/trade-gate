@@ -188,7 +188,7 @@ final class Face {
     }
 
     static String stopWords(StopAdvice s, Board.Row r, boolean label) {
-        String text = sell(s, r) ? "長期目標 0%，要賣出" : Words.stop(s);
+        String text = sell(s, r) ? "長期目標 0%，要賣出" + (r.hedge == null ? "" : "（先平避險空單）") : Words.stop(s);
         return label ? Words.strategy(s.holding.strategy) + "：" + text : text;
     }
 
@@ -201,6 +201,16 @@ final class Face {
     static List<Piece> brief(Board.Row r) {
         List<Piece> out = new ArrayList<>();
         out.add(coin(r));
+        if (r.hedgeTrouble()) {
+            out.add(one(Words.hedge(r), Tone.WARN, true, VERDICT));
+            if (r.held()) out.add(one("另 " + r.stops.size() + " 筆持倉", Tone.SUB, false, REASON));
+            return out;
+        }
+        if (r.alsoOpen()) {
+            out.add(verdict(r.main()));
+            out.add(stop(urgent(r).get(0), r, true));
+            return out;
+        }
         if (r.held()) {
             out.add(stop(urgent(r).get(0), r, r.stops.size() > 1));
             if (r.stops.size() > 1) out.add(one("另 " + (r.stops.size() - 1) + " 筆持倉", Tone.SUB, false, REASON));
@@ -218,7 +228,11 @@ final class Face {
     static List<Piece> tight(Board.Row r, boolean rest) {
         List<Piece> out = new ArrayList<>();
         out.add(coin(r));
-        if (!r.held()) {
+        if (r.hedgeTrouble()) {
+            out.add(one("避險空單要處理", Tone.WARN, true, VERDICT));
+            return out;
+        }
+        if (!r.held() || r.alsoOpen()) {
             out.add(verdict(r.main()));
             if (!r.check.tested) out.add(untested());
             return out;
