@@ -3,6 +3,8 @@ package tw.tradegate.core.ledger;
 import static org.junit.Assert.*;
 import static tw.tradegate.core.ledger.L.*;
 
+import static tw.tradegate.core.ledger.HedgeLedgerTest.edit;
+
 import org.junit.Test;
 
 import tw.tradegate.rules.*;
@@ -239,7 +241,7 @@ public class HedgeAuditTest {
                         double[] x = s.pos.get(h.id);
                         if (k == 4) {
                             String f = String.format(Locale.ROOT, "%.8f", x[3] * .02 * (r.nextDouble() - .7));
-                            l.ledger.editHedge(h.id, null, null, d(f), ""); x[4] = Double.parseDouble(f) - x[5];
+                            edit(l.ledger, h.id, null, null, d(f), ""); x[4] = Double.parseDouble(f) - x[5];
                         } else {
                             boolean dead = btc(l).dead(h.kind, d(p));
                             BigDecimal part = null;

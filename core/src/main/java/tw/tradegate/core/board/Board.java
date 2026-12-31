@@ -132,7 +132,7 @@ public final class Board {
             if (hedge.uncovered().signum() > 0) return true;
             if (coin.price.value == null) return false;
             BigDecimal now = BigDecimal.valueOf(coin.price.value);
-            return hedge.dead(now) || hedge.pastPlan(now);
+            return hedge.dead(now) || hedge.pastPlan(now) || hedge.mergedDead(now);
         }
 
         /** 要使用者今天動手的持倉。 */

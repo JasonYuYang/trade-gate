@@ -197,7 +197,7 @@ public final class LedgerWords {
         if (!r.conflicts.isEmpty()) out.add("有 " + r.conflicts.size() + " 筆衝突，保留手機上的，檔案裡的不匯入：");
         for (ImportReport.Conflict c : r.conflicts) {
             out.add("・" + Words.base(c.symbol) + "：" + (c.why == ImportReport.Why.DIFFERENT ? "同一筆單，內容不同"
-                    : c.why == ImportReport.Why.RELATED ? "和衝突的單是同一批（賣掉的一部分，或避險賺賠的幣）"
+                    : c.why == ImportReport.Why.RELATED ? "和手機上的單是同一批（同一筆分出來的，或避險賺賠的幣），收進來會重複算"
                     : "手機上已有這個幣未結束的單"));
         }
         for (String s : r.uncovered) {

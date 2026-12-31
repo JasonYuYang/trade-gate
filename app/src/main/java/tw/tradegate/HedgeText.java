@@ -59,13 +59,21 @@ final class HedgeText {
         if (e.spot.signum() == 0) return "帳本裡沒有長期現貨，這是單純放空 " + Words.coins(e.hedged) + " 顆。";
         double part = e.hedged.doubleValue() / e.spot.doubleValue();
         return "長期現貨 " + Words.coins(e.spot) + " 顆，一共避險 " + Words.coins(e.hedged) + " 顆（"
-                + (part < 0.001 ? "不到 0.1%" : Words.percent(Math.round(part * 1000) / 1000.0)) + "），全部加起來" + net(e) + "。";
+                + (part < 0.001 ? "不到 0.1%" : Words.percent(Math.round(part * 1000) / 1000.0)) + "）" + (e.signalShort.signum() > 0 ? "，另有訊號空單 " + Words.coins(e.signalShort) + " 顆" : "")
+                + (e.midSpot.signum() > 0 ? "，另有中期現貨 " + Words.coins(e.midSpot) + " 顆" : "") + "，全部加起來" + net(e) + "。";
     }
 
     /** 開下去之後會怎樣。from 是現在的價格（補記以前開的單，不能從進場價算）；讀不到現價才用進場價。 */
-    static List<Line> outcome(Exposure e, Hedge.Kind kind, BigDecimal from, BigDecimal closeAbove) {
+    static List<Line> outcome(Exposure e, Hedge.Kind kind, BigDecimal from, boolean kept) {
+        Hedge h = e.first(kind);
+        BigDecimal closeAbove = h.closeAbove; // 加開沒填的話，是原本那個
         List<Line> out = new ArrayList<>();
-        out.add(new Line(covered(e), false));
+        boolean little = e.spot.signum() > 0 && e.hedged.compareTo(e.spot.multiply(new BigDecimal("0.05"))) < 0;
+        out.add(new Line(covered(e), little));
+        if (little && kind == Hedge.Kind.COIN) {
+            out.add(new Line("避險很少，請確認單位：填的是「張」，不是顆。全部避險約要 "
+                    + e.spot.multiply(from).divide(Hedge.face(e.symbol), 0, java.math.RoundingMode.DOWN).toPlainString() + " 張。", true));
+        }
         BigDecimal over = e.uncovered(), liq = e.liquidation(kind);
         if (over.signum() > 0) {
             out.add(new Line("空單比長期現貨多 " + Words.coins(over) + " 顆。多的不是避險，是放空，漲了會真的賠；這筆會永久標記「超過現貨」。", true));
@@ -80,9 +88,15 @@ final class HedgeText {
             if (up <= 0) out.add(new Line("現價已經超過強平價，這筆可能已經被強平，請到交易所確認。", true));
             out.add(new Line("強平價（估算）：" + Words.price(liq.doubleValue()) + (up > 0 ? "，再漲 " + Words.percent(up) + " 就會到" : "")
                     + "。實際以交易所為準。", up <= 0.2));
+            if (kept && closeAbove != null) out.add(new Line("沿用原本的收掉價 " + Words.price(closeAbove.doubleValue()) + "。", false));
             if (closeAbove == null) out.add(new Line("你沒填漲到多少就收掉。漲到強平價，押的會全部賠掉，避險也會消失。", true));
             else if (closeAbove.compareTo(liq) >= 0) out.add(new Line(ABOVE_LIQUIDATION, true));
             if (closeAbove != null && closeAbove.compareTo(from) <= 0) out.add(new Line("現價已經超過你填的收掉價。", true));
+        }
+        BigDecimal both = kind == Hedge.Kind.USDT ? e.mergedLiquidation() : null;
+        if (both != null) {
+            out.add(new Line("你還有訊號空單。如果是全倉，兩筆會併在一起，強平價約 " + Words.price(both.doubleValue())
+                    + (both.compareTo(from) <= 0 ? "，現價已經超過了。" : "，比上面的近。"), true));
         }
         for (String s : new String[] {"0.7", "1.3", "2"}) {
             BigDecimal p = from.multiply(new BigDecimal(s));
@@ -98,6 +112,36 @@ final class HedgeText {
         return v.signum() < 0 ? "−" + Words.usdt(-v.doubleValue()) : Words.usdt(v.doubleValue());
     }
 
+    /** 修改之前先說會變怎樣；只改備註、又沒有要提醒的是 null。 */
+    static String editing(Hedge old, BigDecimal oldFunding, Exposure before, Exposure after, BigDecimal funding, BigDecimal price) {
+        Hedge.Kind k = old.kind;
+        Hedge now = null;
+        for (Hedge h : after.hedges) if (h.id.equals(old.id)) now = h;
+        List<String> out = new ArrayList<>();
+        if (now.size.compareTo(old.size) != 0) out.add("數量 " + size(old) + " → " + size(now) + "。" + covered(after));
+        if (now.entry.compareTo(old.entry) != 0) out.add("均價 " + Words.price(old.entry.doubleValue()) + " → " + Words.price(now.entry.doubleValue()));
+        if (now.margin.compareTo(old.margin) != 0) out.add("保證金 " + margin(old) + " → " + margin(now));
+        BigDecimal was = before.liquidation(k), liq = after.liquidation(k);
+        if (!out.isEmpty()) out.add("強平價（估算） " + price(was) + " → " + price(liq));
+        if (liq != null && price != null && price.compareTo(liq) >= 0) out.add("⚠ 現價已經超過強平價。保證金要填補完的「總數」，不是這次補的。");
+        if (liq != null && now.closeAbove != null && now.closeAbove.compareTo(liq) >= 0) out.add("⚠ " + ABOVE_LIQUIDATION);
+        if (now.margin.signum() > 0 && k == Hedge.Kind.COIN && after.pledged.compareTo(after.spot) > 0 && before.pledged.compareTo(after.pledged) != 0) {
+            out.add("⚠ 押的幣比帳本裡的長期現貨多。");
+        }
+        if (funding.compareTo(oldFunding) != 0) {
+            out.add("資金費 " + funding(old, oldFunding) + " → " + funding(old, funding));
+            BigDecimal whole = k == Hedge.Kind.COIN ? now.coins() : now.size.multiply(now.entry);
+            if (funding.abs().compareTo(whole.multiply(new BigDecimal("0.1"))) > 0) {
+                out.add("⚠ 資金費超過這個倉位的 10%，請確認單位是" + unit(k) + "。");
+            }
+        }
+        return out.isEmpty() ? null : String.join("\n", out);
+    }
+
+    private static String price(BigDecimal v) {
+        return v == null ? "不會強平" : Words.price(v.doubleValue());
+    }
+
     /** 平倉前先說結果。 */
     static String closing(Ledger.HedgeClose c) {
         Hedge h = c.closed;
@@ -111,6 +155,7 @@ final class HedgeText {
             b.append("⚠ 照你記的保證金，").append(liq == null ? "這筆不會被強平" : "要漲到約 " + Words.price(liq.doubleValue()) + " 才會被強平")
                     .append("。記成強平會把保證金全部算成賠掉，請再確認一次。\n");
         }
+        if (c.beforeAdd) b.append("⚠ 你在這個時間之後加開過。均價已經是加開後的，這次的賺賠會和交易所不同，全部平完才會對上。\n");
         b.append("平掉 ").append(size(h)).append("：");
         if (h.kind == Hedge.Kind.COIN) {
             b.append(pnl.signum() < 0 ? "▼ 賠 " : "▲ 賺 ").append(Words.coins(pnl.abs())).append(" 顆，約 ")
@@ -125,6 +170,7 @@ final class HedgeText {
         BigDecimal over = c.after.uncovered();
         if (over.signum() > 0) b.append("平完後，剩下的避險空單還比現貨多 ").append(Words.coins(over)).append(" 顆。");
         else if (c.after.hedged.signum() == 0) b.append("平完後，這個幣就沒有避險了，漲跌會全部算到現貨上。");
+        if (h.from() && c.after.has(h.kind)) b.append("全倉的話，請到「修改」把保證金改回帳戶裡的總數。");
         return b.append("記下去就不能改。").toString();
     }
 

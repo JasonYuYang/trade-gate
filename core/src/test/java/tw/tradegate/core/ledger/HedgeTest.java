@@ -2,6 +2,8 @@ package tw.tradegate.core.ledger;
 
 import static org.junit.Assert.*;
 
+import static tw.tradegate.core.ledger.HedgeLedgerTest.edit;
+
 import org.junit.Test;
 
 import java.math.BigDecimal;

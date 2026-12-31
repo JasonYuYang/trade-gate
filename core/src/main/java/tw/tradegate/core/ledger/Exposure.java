@@ -87,6 +87,12 @@ public final class Exposure {
         return out;
     }
 
+    /** 這種合約的那一筆（匯入過的話可能不只一筆，取第一筆）；沒有是 null。 */
+    public Hedge first(Hedge.Kind k) {
+        List<Hedge> all = of(k);
+        return all.isEmpty() ? null : all.get(0);
+    }
+
     /** 有沒有這種合約的避險單。 */
     public boolean has(Hedge.Kind k) {
         return !of(k).isEmpty();
@@ -122,6 +128,12 @@ public final class Exposure {
 
     public boolean dead(BigDecimal price) {
         return dead(Hedge.Kind.USDT, price) || dead(Hedge.Kind.COIN, price);
+    }
+
+    /** 如果和訊號空單併成一個倉位、又沒有另外加保證金，這個價格是不是已經被強平。 */
+    public boolean mergedDead(BigDecimal price) {
+        BigDecimal liq = mergedLiquidation();
+        return liq != null && price.compareTo(liq) >= 0;
     }
 
     /** 已經漲到使用者自己設的「收掉」價。 */

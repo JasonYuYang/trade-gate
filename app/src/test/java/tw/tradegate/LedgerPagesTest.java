@@ -301,7 +301,11 @@ public class LedgerPagesTest {
         });
         Hedge h = hedge(Hedge.Kind.COIN, "100", "100");
         hedge(Hedge.Kind.USDT, "20", "500");
-        app.ledger().editHedge(h.id, null, new BigDecimal("150"), new BigDecimal("-0.5"), "怕大跌");
+        Ledger.HedgeEdit edit = new Ledger.HedgeEdit();
+        edit.closeAbove = new BigDecimal("150");
+        edit.funding = new BigDecimal("-0.5");
+        edit.note = "怕大跌";
+        app.ledger().editHedge(h.id, edit);
         shots("ledger-hedge", LedgerActivity.class, null, "等於持有 80 顆", a -> {
             assertNotNull(find(a, "付出 0.5 顆"));
             assertNotNull(find(a, "想賣，要先平避險空單"));
@@ -382,11 +386,62 @@ public class LedgerPagesTest {
         q.margin = new BigDecimal("700");
         q.openedAt = NOW - DAY;
         tw.tradegate.core.ledger.Exposure e = app.ledger().previewHedge(q);
-        String all = HedgeText.outcome(e, q.kind, new BigDecimal("100.5"), null).toString();
+        String all = HedgeText.outcome(e, q.kind, new BigDecimal("100.5"), true).toString();
         assertTrue(all, all.contains("現價已經超過強平價"));
         assertFalse(all, all.contains("再漲"));
         assertTrue(all, all.contains("一共避險 100 顆（50%），全部加起來等於持有 100 顆"));
-        assertTrue(HedgeText.outcome(e, q.kind, new BigDecimal("70"), null).toString().contains("再漲 9.45%"));
+        assertTrue(HedgeText.outcome(e, q.kind, new BigDecimal("70"), true).toString().contains("再漲 9.45%"));
+    }
+
+    /** 加開沒填收掉價：沿用原本的，並說它已經高過新的強平價。 */
+    @Test
+    public void addingUsesTheKeptClosePrice() {
+        spot();
+        HedgeRequest q = new HedgeRequest();
+        q.symbol = "BTCUSDT";
+        q.kind = Hedge.Kind.USDT;
+        q.entry = new BigDecimal("100");
+        q.size = new BigDecimal("50");
+        q.margin = new BigDecimal("750");
+        q.closeAbove = new BigDecimal("110");
+        q.openedAt = NOW - DAY;
+        app.ledger().openHedge(q);
+        q.margin = q.closeAbove = null;
+        String all = HedgeText.outcome(app.ledger().previewHedge(q), q.kind, new BigDecimal("100"), true).toString();
+        assertTrue(all, all.contains("沿用原本的收掉價 110"));
+        assertTrue(all, all.contains(HedgeText.ABOVE_LIQUIDATION));
+        assertFalse(all, all.contains("你沒填"));
+    }
+
+    /** 把補的錢當成總數、資金費填錯單位、把 1 張當 1 顆，存之前都要說。 */
+    @Test
+    public void typosAreSaidBeforeSaving() {
+        spot();
+        Hedge h = hedge(Hedge.Kind.COIN, "100", "20");
+        Ledger.HedgeEdit e = new Ledger.HedgeEdit();
+        e.margin = new BigDecimal("5");
+        String all = editing(h, e, "112");
+        assertTrue(all, all.contains("保證金 20 顆 → 5 顆") && all.contains("現價已經超過強平價"));
+        e = new Ledger.HedgeEdit();
+        e.funding = new BigDecimal("50");
+        assertTrue(editing(h, e, "100").contains("資金費超過這個倉位的 10%"));
+        e = new Ledger.HedgeEdit();
+        e.note = "只改備註";
+        assertNull(editing(h, e, "100"));
+        app.ledger().deleteHedge(h.id);
+        HedgeRequest q = new HedgeRequest();
+        q.symbol = "BTCUSDT";
+        q.kind = Hedge.Kind.COIN;
+        q.entry = new BigDecimal("100");
+        q.size = BigDecimal.ONE;
+        q.margin = BigDecimal.ONE;
+        q.openedAt = NOW - DAY;
+        assertTrue(HedgeText.outcome(app.ledger().previewHedge(q), q.kind, q.entry, true).toString().contains("全部避險約要 200 張"));
+    }
+
+    private String editing(Hedge h, Ledger.HedgeEdit e, String price) {
+        return HedgeText.editing(h, BigDecimal.ZERO, app.ledger().exposure("BTCUSDT"), app.ledger().previewEdit(h.id, e),
+                e.funding == null ? BigDecimal.ZERO : e.funding, new BigDecimal(price));
     }
 
     /** 平倉方式選錯，存之前要說出來。 */
@@ -412,6 +467,8 @@ public class LedgerPagesTest {
             field(a, "漲到多少就收掉（可不填）").setText("150");
             tap(a, "記下來");
             waitFor(a, "你填的收掉價比強平價高");
+            assertNotNull(find(a, "保證金 1,000 USDT → 2,000 USDT"));
+            assertNotNull(find(a, "強平價（估算） 109.45 → 119.4"));
             assertEquals(new BigDecimal("1000"), app.ledger().hedge(h.id).margin);
             tap(a, "確定，記下來");
             until(a::isFinishing);
@@ -419,7 +476,7 @@ public class LedgerPagesTest {
         assertEquals(new BigDecimal("2000"), app.ledger().hedge(h.id).margin);
         try (ActivityController<HedgeActivity> c = Robolectric.buildActivity(HedgeActivity.class, HedgeActivity.edit(context(), h.id)).setup()) {
             HedgeActivity a = c.get();
-            tap(a, "打錯了，刪掉這筆");
+            tap(a, "整筆刪掉");
             android.app.AlertDialog ask = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
             ask.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
             until(a::isFinishing);

@@ -352,6 +352,7 @@ public final class Words {
         if (now != null && e.dead(now)) return "避險空單可能已被強平，請到交易所確認";
         if (over.signum() > 0) return "避險空單比現貨多 " + coins(over) + " 顆，多的不是避險";
         if (now != null && e.pastPlan(now)) return "已漲到你設的價，照計畫該收掉避險空單";
+        if (now != null && e.mergedDead(now)) return "如果是全倉，避險和訊號空單可能已被強平，請到交易所確認";
         return "避險空單 " + coins(e.hedged) + " 顆";
     }
 

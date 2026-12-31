@@ -315,14 +315,18 @@ public final class Ledger {
         out.exit = price;
         out.closedAt = at;
         out.exitReason = reason;
-        if (hedge != null) out.hedge = hedge;
+        if (hedge != null) {
+            // 這筆幣本身是前一次避險賺來的：兩次都要記得，匯入時才認得出是同一批
+            if (t.hedge != null && t.from == null) out.from = t.hedge;
+            out.hedge = hedge;
+        }
         if (left == 0) {
             Trade sold = new Trade(out);
             b.trades.set(i, sold);
             return sold;
         }
         out.id = UUID.randomUUID().toString();
-        out.from = t.id;
+        out.from = t.id; // 蓋掉上面那個沒關係：留下來的那筆還記得
         out.qty = part;
         out.violations.clear(); // 違規留在原來那筆，不要變成兩次
         Trade.Fields rest = t.edit();
@@ -407,7 +411,9 @@ public final class Ledger {
         if (at >= 0) f = join(b.hedges.get(at), new Hedge(f));
         // 只在新開時檢查：維持保證金率是估算值，以後改了，舊的單也要讀得回來
         BigDecimal liq = new Hedge(f).liquidation();
-        if (liq != null && liq.compareTo(q.entry) <= 0) throw new LedgerException(Code.HEDGE_MARGIN, "margin");
+        // 補記比較早的開倉時不檢查：現在這個倉位的強平價，和當時那個價格沒有關係
+        boolean earlier = at >= 0 && f.openedAt == q.openedAt && q.openedAt < b.hedges.get(at).openedAt;
+        if (!earlier && liq != null && liq.compareTo(q.entry) <= 0) throw new LedgerException(Code.HEDGE_MARGIN, "margin");
         if (at >= 0) b.hedges.remove(at);
         else at = b.hedges.size();
         b.hedges.add(at, new Hedge(f));
@@ -426,19 +432,12 @@ public final class Ledger {
                 java.math.RoundingMode.HALF_UP), "entry");
         f.margin = Decimals.positive(old.margin.add(more.margin), "margin");
         f.openedAt = Math.min(old.openedAt, more.openedAt);
+        f.addedAt = Math.max(old.addedAt == null ? old.openedAt : old.addedAt, more.openedAt);
         if (more.closeAbove != null) f.closeAbove = more.closeAbove;
         String add = "加開 " + Decimals.positive(more.size, "size").toPlainString() + (more.kind == Hedge.Kind.COIN ? " 張" : " 顆")
                 + " @" + more.entry.toPlainString() + (more.note.isEmpty() ? "" : "（" + more.note + "）");
         f.note = old.note.isEmpty() ? add : old.note + "；" + add;
         return f;
-    }
-
-    /** 保證金改成 margin 之後，這筆的強平價；不會強平是 null。不寫入。 */
-    public BigDecimal liquidationWith(String id, BigDecimal margin) {
-        Book b = load();
-        Hedge.Fields f = b.hedges.get(openHedgeIndex(b, id)).edit();
-        f.margin = Decimals.positive(margin, "margin");
-        return new Hedge(f).liquidation();
     }
 
     /**
@@ -461,6 +460,12 @@ public final class Ledger {
         return b.hedges.get(i).funding.add(taken(b, id));
     }
 
+    /** 這筆是不是已經平掉過一部分。 */
+    public boolean partlyClosed(String id) {
+        for (Hedge h : load().hedges) if (id.equals(h.from)) return true;
+        return false;
+    }
+
     /** 分批平掉時，已經算在那幾筆裡的資金費。 */
     private static BigDecimal taken(Book b, String id) {
         BigDecimal sum = BigDecimal.ZERO;
@@ -473,26 +478,50 @@ public final class Ledger {
         if (f.kind == Hedge.Kind.COIN && f.size.stripTrailingZeros().scale() > 0) throw new LedgerException(Code.BAD_SIZE, "contracts");
     }
 
-    /**
-     * @param margin     現在總共押多少（補過或領出之後）；null 是沒變
-     * @param closeAbove null 表示不設
-     * @param funding    從開倉到現在的合計，包含已經平掉的部分；收到是正、付出是負
-     */
-    public Hedge editHedge(String id, BigDecimal margin, BigDecimal closeAbove, BigDecimal funding, String note) {
+    /** 改一筆還沒平的避險單。每一欄都是改完之後的樣子。 */
+    public static final class HedgeEdit {
+        /** 進場均價、數量、總共押多少；null 是沒變。打錯了，或要和交易所顯示的一致時改。 */
+        public BigDecimal entry, size, margin;
+        /** null 表示不設。 */
+        public BigDecimal closeAbove;
+        /** 從開倉到現在的合計，包含已經平掉的部分；收到是正、付出是負。 */
+        public BigDecimal funding;
+        public String note = "";
+    }
+
+    /** 改完之後的樣子，不寫入。 */
+    public Exposure previewEdit(String id, HedgeEdit e) {
+        Book b = load();
+        return b.exposure(edit(b, id, e).symbol);
+    }
+
+    public Hedge editHedge(String id, HedgeEdit e) {
         synchronized (LOCK) {
             Book b = load();
-            int i = openHedgeIndex(b, id);
-            Hedge.Fields f = b.hedges.get(i).edit();
-            f.closeAbove = closeAbove == null ? null : Decimals.positive(closeAbove, "closeAbove");
-            f.funding = signed((funding == null ? BigDecimal.ZERO : funding).subtract(taken(b, id)));
-            if (margin != null) f.margin = Decimals.positive(margin, "margin");
-            f.note = note == null ? "" : note;
-            checkHedge(f);
-            Hedge h = new Hedge(f);
-            b.hedges.set(i, h);
+            Hedge h = edit(b, id, e);
             save(b);
             return h;
         }
+    }
+
+    private static Hedge edit(Book b, String id, HedgeEdit e) {
+        int i = openHedgeIndex(b, id);
+        Hedge old = b.hedges.get(i);
+        Hedge.Fields f = old.edit();
+        if (e.entry != null) f.entry = Decimals.positive(e.entry, "entry");
+        if (e.size != null) f.size = Decimals.positive(e.size, "size");
+        if (e.margin != null) f.margin = Decimals.positive(e.margin, "margin");
+        f.closeAbove = e.closeAbove == null ? null : Decimals.positive(e.closeAbove, "closeAbove");
+        f.funding = signed((e.funding == null ? BigDecimal.ZERO : e.funding).subtract(taken(b, id)));
+        f.note = e.note == null ? "" : e.note;
+        checkHedge(f);
+        b.hedges.set(i, new Hedge(f));
+        if (f.size.compareTo(old.size) != 0) {
+            // 數量是打錯的，標記也照改完的重看
+            f.beyondSpot = b.exposure(f.symbol).uncovered().signum() > 0;
+            b.hedges.set(i, new Hedge(f));
+        }
+        return b.hedges.get(i);
     }
 
     /** 平掉一部分或全部之後的樣子。 */
@@ -505,9 +534,12 @@ public final class Ledger {
         public final BigDecimal missing;
         /** 平倉前這種合約的強平價（估算）；不會強平是 null。 */
         public final BigDecimal liquidation;
+        /** 平倉時間比最後一次加開還早：均價已經是加開後的，算出來會和交易所不一樣。 */
+        public final boolean beforeAdd;
         public final Exposure after;
 
         private HedgeClose(Hedge closed, BigDecimal before, BigDecimal missing, BigDecimal liquidation, Exposure after) {
+            this.beforeAdd = closed.addedAt != null && closed.closedAt < closed.addedAt;
             this.liquidation = liquidation;
             this.closed = closed;
             this.spotBefore = before;
@@ -708,22 +740,24 @@ public final class Ledger {
     }
 
     /**
-     * 檔案裡和手機上有衝突的單，連同和它同一批的：賣掉的一部分、只平一部分、幣本位賺賠的幣。
-     * 同一批要一起收或一起不收，只收新的那一半，同樣的幣會算兩次。
+     * 不能收的單：和手機上任何一筆是同一批的（賣掉的一部分、只平一部分、幣本位賺賠的幣），或會撞幣的，連同它們的整批。
+     *
+     * 分出一筆的時候，原來那筆一定跟著變。所以手機上已經有這一批的任何一筆，檔案裡多出來的就是
+     * 同一件事的另一種記法（兩支手機各記一次、刪掉後又匯入舊備份），收進來同樣的幣會算兩次。
      */
     private static Set<String> clashing(Book b, Book in) {
         java.util.Map<String, List<String>> links = new java.util.HashMap<>();
         java.util.ArrayDeque<String> todo = new java.util.ArrayDeque<>();
-        for (Trade t : in.trades) {
-            link(links, t.id, t.from);
-            link(links, t.id, t.hedge);
-            int i = b.indexOf(t.id);
-            if (i < 0 ? b.coinTaken(t) : !b.trades.get(i).equals(t)) todo.add(t.id);
-        }
-        for (Hedge h : in.hedges) {
-            link(links, h.id, h.from);
-            int i = b.hedgeIndex(h.id);
-            if (i >= 0 && !b.hedges.get(i).equals(h)) todo.add(h.id);
+        for (Book x : List.of(b, in)) {
+            for (Trade t : x.trades) {
+                link(links, t.id, t.from);
+                link(links, t.id, t.hedge);
+                if (x == b || b.indexOf(t.id) < 0 && b.coinTaken(t)) todo.add(t.id);
+            }
+            for (Hedge h : x.hedges) {
+                link(links, h.id, h.from);
+                if (x == b) todo.add(h.id);
+            }
         }
         Set<String> out = new HashSet<>();
         while (!todo.isEmpty()) {

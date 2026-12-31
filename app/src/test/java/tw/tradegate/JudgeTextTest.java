@@ -235,6 +235,21 @@ public class JudgeTextTest {
         assertTrue(say(Face.tight(r, true)), say(Face.tight(r, true)).contains("止損和避險要處理"));
     }
 
+    /** 全倉時訊號空單和避險是同一個倉位：併起來的強平價到了，首頁和存之前都要說。 */
+    @Test public void mergedLiquidationIsWarnedEverywhere() {
+        m.refresh();
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.LONG_TERM, tw.tradegate.rules.Direction.LONG, "90000", null, "2"));
+        hedge("80000", "1", "10000", null);
+        assertEquals("避險空單 1 顆", Words.hedge(m.row("BTCUSDT")));
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.MID, tw.tradegate.rules.Direction.SHORT, "80000", "95000", "1"));
+        // 單獨看 89,552；併起來 (80,000 × 2 + 10,000) ÷ 2.01 = 84,577，現價 87,000
+        assertTrue(Words.hedge(m.row("BTCUSDT")).startsWith("如果是全倉"));
+        assertTrue(m.row("BTCUSDT").needsAction());
+        String all = HedgeText.outcome(m.app.ledger().exposure("BTCUSDT"), tw.tradegate.core.ledger.Hedge.Kind.USDT,
+                new java.math.BigDecimal("87000"), true).toString();
+        assertTrue(all, all.contains("強平價約 84,577，現價已經超過了"));
+    }
+
     /** 首頁說「有 1 個幣可以開單」，清單和小工具就要找得到是哪個，並說先處理哪一件。 */
     @Test public void openSignalIsNamedEvenWhenTheHedgeNeedsWork() {
         m.trend.put("BTCUSDT", -1);

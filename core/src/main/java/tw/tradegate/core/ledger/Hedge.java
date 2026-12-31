@@ -26,7 +26,7 @@ public final class Hedge {
         Kind kind;
         BigDecimal entry, size, face, margin, costRate, closeAbove, funding = BigDecimal.ZERO, exit;
         long openedAt;
-        Long closedAt;
+        Long closedAt, addedAt;
         boolean liquidated, beyondSpot;
     }
 
@@ -47,6 +47,8 @@ public final class Hedge {
     /** 到目前為止的資金費，收到是正、付出是負；單位和 margin 一樣。 */
     public final BigDecimal funding;
     public final long openedAt;
+    /** 最後一次加開的時間；沒加開過是 null。 */
+    final Long addedAt;
     /** 還沒平倉時都是 null。 */
     public final BigDecimal exit;
     public final Long closedAt;
@@ -69,6 +71,7 @@ public final class Hedge {
         closeAbove = f.closeAbove;
         funding = f.funding;
         openedAt = f.openedAt;
+        addedAt = f.addedAt;
         exit = f.exit;
         closedAt = f.closedAt;
         liquidated = f.liquidated;
@@ -90,6 +93,7 @@ public final class Hedge {
         f.closeAbove = closeAbove;
         f.funding = funding;
         f.openedAt = openedAt;
+        f.addedAt = addedAt;
         f.exit = exit;
         f.closedAt = closedAt;
         f.liquidated = liquidated;
@@ -100,6 +104,11 @@ public final class Hedge {
     /** 一張幾美元。只有這兩個幣能避險。 */
     public static BigDecimal face(String symbol) {
         return BigDecimal.valueOf(symbol.equals("BTCUSDT") ? 100 : 10);
+    }
+
+    /** 是不是從另一筆分出來的（只平了一部分）。 */
+    public boolean from() {
+        return from != null;
     }
 
     public boolean isOpen() {
@@ -184,7 +193,7 @@ public final class Hedge {
 
     private List<Object> all() {
         return Arrays.asList(id, symbol, note, kind, entry, size, face, margin, costRate, closeAbove, funding, openedAt,
-                exit, closedAt, liquidated, beyondSpot, from);
+                exit, closedAt, liquidated, beyondSpot, from, addedAt);
     }
 
     @Override

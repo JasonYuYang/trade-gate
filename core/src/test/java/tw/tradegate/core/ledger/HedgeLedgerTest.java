@@ -39,6 +39,15 @@ public class HedgeLedgerTest {
         return q;
     }
 
+    static Hedge edit(Ledger l, String id, BigDecimal margin, BigDecimal above, BigDecimal funding, String note) {
+        Ledger.HedgeEdit e = new Ledger.HedgeEdit();
+        e.margin = margin;
+        e.closeAbove = above;
+        e.funding = funding;
+        e.note = note;
+        return l.editHedge(id, e);
+    }
+
     private Exposure btc() {
         return ledger.exposure("BTCUSDT");
     }
@@ -237,7 +246,7 @@ public class HedgeLedgerTest {
     public void hedgeCanBeClosedInParts() {
         spot("60000", "1");
         Hedge h = ledger.openHedge(hedge(Hedge.Kind.COIN, "60000", "600", "0.9"));
-        ledger.editHedge(h.id, null, d("90000"), d("0.03"), "x");
+        edit(ledger, h.id, null, d("90000"), d("0.03"), "x");
         Ledger.HedgeClose c = ledger.closeHedge(h.id, d("200"), d("60000"), T0 + 2 * HOUR, false);
         Hedge rest = ledger.hedge(h.id);
         assertEquals(d("400"), rest.size);
@@ -328,10 +337,10 @@ public class HedgeLedgerTest {
         spot("60000", "2");
         Hedge h = ledger.openHedge(hedge(Hedge.Kind.USDT, "100000", "0.5", "5000"));
         assertTrue(btc().dead(d("112000")));
-        ledger.editHedge(h.id, d("10000"), null, null, "");
+        edit(ledger, h.id, d("10000"), null, null, "");
         assertFalse(btc().dead(d("112000")));
         near("119402.985075", btc().liquidation(Hedge.Kind.USDT));
-        ledger.editHedge(h.id, null, null, null, "");
+        edit(ledger, h.id, null, null, null, "");
         near("10000", ledger.hedge(h.id).margin);
     }
 
@@ -340,15 +349,39 @@ public class HedgeLedgerTest {
     public void fundingIsTheTotalSinceOpeningEvenAfterClosingPart() {
         spot("60000", "2");
         Hedge h = ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "1", "20000"));
-        ledger.editHedge(h.id, null, null, d("100"), "");
+        edit(ledger, h.id, null, null, d("100"), "");
         ledger.closeHedge(h.id, d("0.5"), d("60000"), T0 + 2 * HOUR, false);
         near("100", ledger.fundingTotal(h.id));
-        ledger.editHedge(h.id, null, null, d("120"), "");
+        edit(ledger, h.id, null, null, d("120"), "");
         near("120", ledger.fundingTotal(h.id));
         ledger.closeHedge(h.id, null, d("60000"), T0 + 3 * HOUR, false);
         BigDecimal sum = BigDecimal.ZERO;
         for (Hedge x : ledger.hedges()) sum = sum.add(x.funding);
         near("120", sum);
+    }
+
+    /** 平過一部分、加開又打錯：改數量和均價就好，不用整筆刪掉，資金費也不會重複算。 */
+    @Test
+    public void typosAreFixedInPlace() {
+        spot("60000", "2");
+        Hedge h = ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "1", "20000"));
+        edit(ledger, h.id, null, null, d("400"), "");
+        ledger.closeHedge(h.id, d("0.5"), d("60000"), T0 + 2 * HOUR, false);
+        assertTrue(ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "5", "10000")).beyondSpot);
+        Ledger.HedgeEdit e = new Ledger.HedgeEdit();
+        e.size = d("1");
+        e.entry = d("61000");
+        e.margin = d("20000");
+        e.funding = d("500");
+        near("1", ledger.previewEdit(h.id, e).hedged);
+        assertEquals("預覽不寫入", 0, ledger.hedge(h.id).size.compareTo(d("5.5")));
+        Hedge fixed = ledger.editHedge(h.id, e);
+        assertEquals(d("61000"), fixed.entry);
+        assertFalse(fixed.beyondSpot);
+        near("300", fixed.funding);
+        near("500", ledger.fundingTotal(h.id));
+        e.size = d("3");
+        assertTrue("改完超過現貨一樣要標", ledger.editHedge(h.id, e).beyondSpot);
     }
 
     @Test
@@ -416,7 +449,7 @@ public class HedgeLedgerTest {
     public void roundTripIsExact() {
         spot("60000", "3");
         Hedge a = ledger.openHedge(hedge(Hedge.Kind.COIN, "61234.5", "300", "0.7"));
-        ledger.editHedge(a.id, null, d("80000"), d("-0.0123"), "備註");
+        edit(ledger, a.id, null, d("80000"), d("-0.0123"), "備註");
         Hedge b = ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "3", "20000"));
         ledger.closeHedge(b.id, d("1"), d("70000"), T0 + 2 * HOUR, true);
         L other = new L();
