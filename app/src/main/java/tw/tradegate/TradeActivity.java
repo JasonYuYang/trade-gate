@@ -106,6 +106,11 @@ public class TradeActivity extends BaseActivity {
     private TextView sizeHint, riskHint;
 
     @Override
+    protected Class<?> section() {
+        return LedgerActivity.class;
+    }
+
+    @Override
     protected String title() {
         return mode.equals(MOVE) ? "移動止損" : mode.equals(CLOSE) ? "記錄出場" : mode.equals(NOTE) ? "備註" : "記一筆模擬單";
     }
@@ -239,7 +244,7 @@ public class TradeActivity extends BaseActivity {
                     Ui.gap(this, 4));
             if (signal != null) {
                 c.addView(Ui.body(this, "今天的判斷：" + Words.verdict(TradeForm.plan(row, form.strategy))), Ui.gap(this, 4));
-                for (String s : Words.reasons(row, TradeForm.plan(row, form.strategy))) c.addView(Ui.note(this, "・" + s));
+                for (String s : Words.reasons(row, TradeForm.plan(row, form.strategy))) c.addView(Ui.bullet(Ui.note(this, s)));
             }
             LedgerUi.error(c, errors.get(Field.SYMBOL));
             c.addView(Ui.button(this, "改成自己填", false, () -> {
@@ -303,7 +308,7 @@ public class TradeActivity extends BaseActivity {
             form.note = s;
             changed();
         });
-        if (!form.longTerm()) content.addView(Ui.warn(this, LedgerWords.PUT_ON_EXCHANGE), Ui.gap(this, 12));
+        if (!form.longTerm()) content.addView(remind(), Ui.gap(this, 10));
         hints();
     }
 
@@ -381,7 +386,13 @@ public class TradeActivity extends BaseActivity {
             LedgerUi.choice(c, "為什麼出場", LedgerWords.exitReason(reason), names, null, i -> pick(() -> reason = REASONS[i]));
         }
         time(c, move ? "移動的時間" : "出場時間", at, errors.get(Field.TIME), v -> at = v);
-        if (move) content.addView(Ui.warn(this, LedgerWords.PUT_ON_EXCHANGE), Ui.gap(this, 12));
+        if (move) content.addView(remind(), Ui.gap(this, 10));
+    }
+
+    private LinearLayout remind() {
+        LinearLayout c = Ui.card(this);
+        c.addView(Ui.warn(this, LedgerWords.PUT_ON_EXCHANGE));
+        return c;
     }
 
     // ---- 時間 ----
@@ -390,10 +401,10 @@ public class TradeActivity extends BaseActivity {
         long now = App.get(this).clock.now();
         to.addView(Ui.note(this, label), Ui.gap(this, 12));
         String text = value == null ? "現在" : LedgerWords.when(value, now, zone);
-        TextView b = Ui.button(this, text + "　▾", false, () -> pickTime(value == null ? now : value, v -> pick(() -> set.accept(v))));
+        TextView b = LedgerUi.picker(this, text, () -> pickTime(value == null ? now : value, v -> pick(() -> set.accept(v))));
         b.setContentDescription(label + "：" + text);
         to.addView(b, Ui.gap(this, 4));
-        if (value != null) to.addView(Ui.button(this, "改回現在", false, () -> pick(() -> set.accept(null))), Ui.gap(this, 6));
+        if (value != null) to.addView(Ui.link(this, "改回現在", () -> pick(() -> set.accept(null))), Ui.gap(this, 6));
         LedgerUi.error(to, error);
     }
 
@@ -523,7 +534,7 @@ public class TradeActivity extends BaseActivity {
         c.addView(Ui.heading(this, done));
         c.addView(Ui.body(this, mode.equals(MOVE) ? "如果你真的有單，現在去交易所把止損單改成同一個價格。"
                 : "如果你真的下了單，現在去交易所把止損單掛上。"), Ui.gap(this, 8));
-        c.addView(Ui.button(this, "好", true, this::finish), Ui.gap(this, 12));
+        c.addView(Ui.button(this, "完成", true, this::finish), Ui.gap(this, 12));
         content.addView(c, Ui.gap(this, 8));
     }
 }

@@ -52,6 +52,10 @@ public class WidgetShotsTest {
                                 c -> Widgets.build(c, 1, s.getValue(), large, size[0], size[1]), R.id.list,
                                 large && Build.VERSION.SDK_INT < 31 ? rows(s.getValue(), size[0]) : null);
                         for (String p : shot.problems) bad.add(name + " " + p);
+                        for (android.widget.TextView t : PagesTest.texts(shot.root)) {
+                            float dp = t.getTextSize() / t.getResources().getDisplayMetrics().density;
+                            if (dp < 10.99f) bad.add(name + " 字太小（" + dp + "）：" + t.getText());
+                        }
                     }
                 }
             }

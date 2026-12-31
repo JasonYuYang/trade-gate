@@ -104,7 +104,7 @@
                 android:orientation="vertical">
 
                 <TextView style="@style/TileName" android:text="@string/sample_btc" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/sample_move" android:textColor="@color/sub" android:textSize="12sp" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/sample_move" android:textColor="@color/warn" android:textSize="12sp" />
             </LinearLayout>
 
             <LinearLayout

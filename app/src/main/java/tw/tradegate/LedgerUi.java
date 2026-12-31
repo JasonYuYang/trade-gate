@@ -52,9 +52,14 @@ final class LedgerUi {
         }
     }
 
+    /** 賺賠的顏色。 */
+    static int tone(int sign) {
+        return sign > 0 ? R.color.up : sign < 0 ? R.color.down : R.color.ink;
+    }
+
     /** 賺賠：紅綠之外，文字本身就有 ▲▼ 和「賺／賠」。 */
     static TextView result(Context c, String text, int sign) {
-        return Ui.text(c, text, 15, sign > 0 ? R.color.up : sign < 0 ? R.color.down : R.color.ink);
+        return Ui.text(c, text, 15, tone(sign));
     }
 
     /** 並排的按鈕；字體放大時改成直排，免得字被擠成好幾行。 */
@@ -92,7 +97,7 @@ final class LedgerUi {
                 onChange.accept(s.toString());
             }
         });
-        to.addView(e, Ui.gap(c, 0));
+        to.addView(e, Ui.gap(c, 4));
         error(to, error);
         return e;
     }
@@ -101,11 +106,21 @@ final class LedgerUi {
         if (error != null) to.addView(Ui.warn(to.getContext(), "⚠ " + error), Ui.gap(to.getContext(), 2));
     }
 
-    /** 按下去跳出選單的一格。 */
+    /** 按下去跳出選單的一格，外框和輸入框一樣。 */
+    static TextView picker(Context c, String value, Runnable onClick) {
+        TextView b = Ui.opener(c, value, false, onClick);
+        b.setTextSize(16);
+        b.setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 8));
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(c.getColor(R.color.line)), Ui.box(c), null));
+        return b;
+    }
+
+    /** 同上，附名稱和錯誤。 */
     static void choice(LinearLayout to, String label, String value, String[] options, String error, IntConsumer onPick) {
         Activity c = (Activity) to.getContext();
         to.addView(Ui.note(c, label), Ui.gap(c, 12));
-        View b = Ui.button(c, value + "　▾", false, () -> new AlertDialog.Builder(c).setTitle(label)
+        View b = picker(c, value, () -> new AlertDialog.Builder(c).setTitle(label)
                 .setItems(options, (d, i) -> onPick.accept(i)).show());
         b.setContentDescription(label + "：" + value);
         to.addView(b, Ui.gap(c, 4));

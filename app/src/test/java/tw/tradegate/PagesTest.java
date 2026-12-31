@@ -112,6 +112,29 @@ public class PagesTest {
         }
     }
 
+    /** 分頁裡再點進去的頁：有返回鈕，亮的是它所屬的分頁，而且不只靠顏色。 */
+    @Test public void innerPagesShowTheWayBack() {
+        m.refresh();
+        for (Object[] x : new Object[][] {{judge("BTCUSDT"), JudgeActivity.class, "判斷"},
+                {new Intent(), TradeActivity.class, "帳本"}, {new Intent(), TransferActivity.class, "帳本"}}) {
+            try (ActivityController<? extends Activity> c = Robolectric.buildActivity((Class<? extends Activity>) x[1], (Intent) x[0]).setup()) {
+                settle();
+                for (String tab : new String[] {"判斷", "幣種", "練習", "帳本", "說明"}) {
+                    TextView t = find(c.get(), tab);
+                    assertEquals(tab, tab.equals(x[2]), t.isSelected());
+                    assertEquals(tab, tab.equals(x[2]), t.getTypeface().isBold());
+                }
+                tap(c.get(), "返回");
+                assertTrue(c.get().isFinishing());
+            }
+        }
+        try (ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup()) {
+            settle();
+            assertFalse("分頁本身沒有上一頁", all(c.get()).contains("返回"));
+            assertTrue(find(c.get(), "判斷").isSelected());
+        }
+    }
+
     // ---- 判斷 ----
 
     @Test public void typingRecomputesAndKeepsTheField() {

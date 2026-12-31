@@ -316,7 +316,7 @@ public class PracticeActivityTest {
     public void noDataOffersUpdateThenAsksByItself() {
         PracticeActivity a = open().get();
         assertTrue(text(a).contains("日線夠長的有 0 個"));
-        assertNotNull(find(a, "↻ 更新資料"));
+        assertNotNull(find(a, "更新資料"));
         fill();
         for (Runnable r : Updates.LISTENERS) r.run();
         for (int i = 0; i < 500 && find(a, "做多") == null; i++) {

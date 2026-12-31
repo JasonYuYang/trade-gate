@@ -171,7 +171,7 @@ public class PracticeActivity extends BaseActivity {
         if (busy == Busy.State.TIMED_OUT || last.outcome != null && last.outcome != Refresher.Outcome.DONE) {
             add(Ui.warn(this, "上次更新沒有完成" + (last.error == null ? "。" : "：" + Words.error(last.error) + "。")), 12);
         }
-        add(Ui.button(this, "↻ 更新資料", true, () -> Updates.now(this, null)), 12);
+        add(Ui.button(this, "更新資料", true, () -> Updates.now(this, null)), 12);
     }
 
     // ---- 作答 ----
@@ -183,7 +183,8 @@ public class PracticeActivity extends BaseActivity {
         addChart();
         LinearLayout row = Ui.row(this);
         for (Choice c : new Choice[] {Choice.LONG, Choice.SHORT, Choice.NONE}) {
-            addButton(row, Ui.button(this, PracticeWords.choice(c), true, () -> game.answer(c)));
+            // 三個一樣重要，都用灰底，不暗示哪個才對
+            addButton(row, Ui.button(this, PracticeWords.choice(c), false, () -> game.answer(c)));
         }
         add(row, 10);
         addNumbers();
@@ -361,7 +362,7 @@ public class PracticeActivity extends BaseActivity {
 
     private void addReasons(Verdict v) {
         LinearLayout card = titled("規則的理由");
-        for (Reason r : v.reasons) card.addView(Ui.body(this, "・" + PracticeWords.reason(r)), Ui.gap(this, 4));
+        for (Reason r : v.reasons) card.addView(Ui.bullet(Ui.body(this, PracticeWords.reason(r))), Ui.gap(this, 4));
         // 揭曉後畫面上也有真實價格，要說清楚這裡不是
         if (game.phase == PracticeGame.Phase.DONE) card.addView(Ui.note(this, SCALED), Ui.gap(this, 4));
         add(card, 10);

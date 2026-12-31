@@ -51,7 +51,7 @@ public class JudgeActivity extends BaseActivity {
             edit.setSaveEnabled(false); // 自己存，編號每次都不同
             edit.setEnabled(false);
             name.setLabelFor(edit.getId());
-            into.addView(edit, Ui.gap(JudgeActivity.this, 0));
+            into.addView(edit, Ui.gap(JudgeActivity.this, 4));
             hint = Ui.warn(JudgeActivity.this, "");
             hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             into.addView(hint, Ui.gap(JudgeActivity.this, 0));
@@ -97,6 +97,11 @@ public class JudgeActivity extends BaseActivity {
 
     static Intent intent(Context c, String symbol) {
         return new Intent(c, JudgeActivity.class).putExtra(MainActivity.EXTRA_SYMBOL, symbol);
+    }
+
+    @Override
+    protected Class<?> section() {
+        return MainActivity.class;
     }
 
     @Override
@@ -286,7 +291,7 @@ public class JudgeActivity extends BaseActivity {
 
     private void details(Board.Row row, Model m, ZoneId zone) {
         details.removeAllViews();
-        TextView toggle = Ui.button(this, opened ? "收起計算用的數字 ▲" : "看計算用的數字和資料時間 ▼", false, () -> {
+        TextView toggle = Ui.opener(this, opened ? "收起計算用的數字" : "看計算用的數字和資料時間", opened, () -> {
             opened = !opened;
             details(row, m, zone);
         });
