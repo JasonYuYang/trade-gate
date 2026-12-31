@@ -260,7 +260,10 @@ public class PagesTest {
             touch(card, android.view.MotionEvent.ACTION_DOWN, 0);
             // 拖曳中每一格都會排下一格，不能跑到沒事為止
             org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1));
-            Shadows.shadowOf(Looper.getMainLooper()).runOneTask();
+            View row = (View) card.getParent();
+            // Android 8 前面會多排一件系統的工作
+            for (int i = 0; i < 5 && row.getElevation() == 0; i++) Shadows.shadowOf(Looper.getMainLooper()).runOneTask();
+            assertTrue("按住要提起來", row.getElevation() > 0);
             touch(card, android.view.MotionEvent.ACTION_MOVE, to);
             touch(card, android.view.MotionEvent.ACTION_UP, to);
             settle();
