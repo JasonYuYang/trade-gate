@@ -18,9 +18,8 @@ final class CoinsText {
     static final int MAX_HITS = 20;
     /** 候選名單放多久算舊。 */
     static final long CANDIDATES_MS = 24 * 3_600_000L;
-    static final String ORDER = "順序就是優先順序。同一天訊號太多時，額度先給排在前面的幣，不會去比哪個強。"
-            + "按住左邊的 ☰ 拖曳，或用上移、下移。";
-    static final String LIMIT = "最多 " + CoinRules.MAX_COINS + " 個。每個幣都要分別下載資料，太多會更新很慢，也可能被幣安限制讀取。";
+    static final String ORDER = "按住一個幣上下拖，就能換順序。同一天太多幣可以開時，排前面的先開。";
+    static final String LIMIT = "最多 " + CoinRules.MAX_COINS + " 個。每個幣都要分別下載資料，太多會更新很慢。";
     static final String BROKEN = "存在手機裡的觀察清單壞了一部分。下面是還能讀懂的；都讀不懂時，先用預設的 8 個幣。"
             + "請檢查有沒有少。原本的內容有留備份。";
 

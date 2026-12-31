@@ -69,7 +69,7 @@ public class CoinsActivity extends BaseActivity {
     private TextView count;
     private Coins coins;
     private boolean dragging;
-    /** 重畫後要把報讀焦點放回哪顆按鈕。 */
+    /** 重畫後要把報讀焦點放回哪一列；是那一列說明的開頭。 */
     private String refocus;
 
     @Override
@@ -380,7 +380,8 @@ public class CoinsActivity extends BaseActivity {
         LinearLayout r = Ui.row(this);
         LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         r.setMinimumHeight(Ui.dp(this, 48));
-        r.addView(Ui.body(this, h.base + "／USDT"), wide);
+        r.addView(CoinIcon.view(this, h.base));
+        r.addView(Ui.body(this, h.base), wide);
         String no = CoinsText.cannotAdd(h.status);
         boolean mine = state.verdict != null && state.verdict.symbol.equals(h.symbol);
         if (no != null) {
@@ -434,14 +435,13 @@ public class CoinsActivity extends BaseActivity {
         if (n == 0) list.addView(Ui.body(this, "清單是空的。上面可以搜尋並加入。"), Ui.gap(this, 8));
         for (int i = 0; i < n; i++) list.addView(row(coins.rows.get(i), i, n));
         if (refocus != null) {
-            // 重畫後報讀的位置要留在同一顆按鈕，才能連續移動
-            ArrayList<View> found = new ArrayList<>();
-            list.findViewsWithText(found, refocus, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
-            refocus = null;
-            if (!found.isEmpty()) {
-                View b = found.get(0);
+            // 重畫後報讀的位置要留在同一個幣，才能連續移動
+            for (int i = 0; i < n; i++) {
+                View b = ((ViewGroup) list.getChildAt(i)).getChildAt(0);
+                if (!b.getContentDescription().toString().startsWith(refocus)) continue;
                 b.post(() -> b.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null));
             }
+            refocus = null;
         }
     }
 
@@ -450,12 +450,61 @@ public class CoinsActivity extends BaseActivity {
         LinearLayout outer = Ui.column(this);
         outer.setPadding(0, Ui.dp(this, 8), 0, 0);
         LinearLayout c = Ui.card(this);
+        c.setOrientation(LinearLayout.HORIZONTAL);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
         outer.addView(c);
-        LinearLayout top = Ui.row(this);
+        c.addView(CoinIcon.view(this, base));
+        LinearLayout words = Ui.column(this);
+        words.addView(Ui.heading(this, base));
+        words.addView(coin.tested ? Ui.note(this, "回測過") : Ui.warn(this, Words.UNTESTED_SHORT));
+        if (coin.trouble != null) words.addView(Ui.warn(this, coin.trouble));
+        if (coin.held) words.addView(Ui.note(this, "有沒結束的模擬單"));
+        c.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView delete = Ui.text(this, "刪除", 14, R.color.accent);
+        delete.setGravity(Gravity.CENTER);
+        delete.setMinHeight(Ui.dp(this, 48));
+        delete.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        delete.setContentDescription("刪除 " + base);
+        delete.setOnClickListener(v -> remove(coin.symbol));
+        c.addView(delete);
         TextView grip = Ui.text(this, "☰", 20, R.color.sub);
         grip.setGravity(Gravity.CENTER);
-        grip.setContentDescription("拖曳 " + base + " 調整順序，也可以用上移、下移");
-        grip.setOnTouchListener(new Reorder(scroll, list, outer, () -> dragging = true, to -> {
+        grip.setMinHeight(Ui.dp(this, 48));
+        grip.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 報讀時用整列的上移、下移
+        c.addView(grip, new LinearLayout.LayoutParams(Ui.dp(this, 48), ViewGroup.LayoutParams.WRAP_CONTENT));
+        grip.setOnTouchListener(reorder(coin.symbol, i, outer, false));
+        c.setOnTouchListener(reorder(coin.symbol, i, outer, true));
+        StringBuilder said = new StringBuilder(place(base)).append(i + 1);
+        for (int k = 1; k < words.getChildCount(); k++) said.append("，").append(((TextView) words.getChildAt(k)).getText());
+        c.setContentDescription(said);
+        c.setFocusable(true);
+        c.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                if (i > 0) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.move_up, "上移"));
+                if (i < n - 1) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.move_down, "下移"));
+            }
+
+            @Override
+            public boolean performAccessibilityAction(View host, int action, Bundle args) {
+                if (action != R.id.move_up && action != R.id.move_down) {
+                    return super.performAccessibilityAction(host, action, args);
+                }
+                move(coin.symbol, action == R.id.move_up);
+                return true;
+            }
+        });
+        return outer;
+    }
+
+    private static String place(String base) {
+        return base + "，排第 ";
+    }
+
+    private Reorder reorder(String symbol, int i, View row, boolean hold) {
+        return new Reorder(scroll, list, row, hold, () -> dragging = true, to -> {
             dragging = false;
             if (to == i) showAll(); // 拖曳時可能有新資料沒畫
             else {
@@ -464,39 +513,11 @@ public class CoinsActivity extends BaseActivity {
                 coins = new Coins(moved, coins.broken); // 先照放開的樣子畫，不要跳回去再跳過來
                 showAll();
                 change(app -> {
-                    app.watchlist().moveTo(coin.symbol, to);
+                    app.watchlist().moveTo(symbol, to);
                     return null;
                 });
             }
-        }));
-        grip.setMinHeight(Ui.dp(this, 48));
-        top.addView(grip, new LinearLayout.LayoutParams(Ui.dp(this, 48), ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout words = Ui.column(this);
-        words.addView(Ui.heading(this, (i + 1) + "　" + base));
-        words.addView(coin.tested ? Ui.note(this, "測過中期規則") : Ui.warn(this, Words.UNTESTED_SHORT + "：" + Words.UNTESTED));
-        if (coin.trouble != null) words.addView(Ui.warn(this, coin.trouble));
-        if (coin.held) words.addView(Ui.note(this, "有沒結束的模擬單"));
-        top.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        c.addView(top);
-        LinearLayout buttons = Ui.row(this);
-        TextView up = small("上移", base, () -> move(coin.symbol, true));
-        TextView down = small("下移", base, () -> move(coin.symbol, false));
-        enable(up, i > 0);
-        enable(down, i < n - 1);
-        for (TextView b : List.of(up, down, small("刪除", base, () -> remove(coin.symbol)))) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            if (buttons.getChildCount() > 0) p.leftMargin = Ui.dp(this, 6);
-            buttons.addView(b, p);
-        }
-        c.addView(buttons, Ui.gap(this, 8));
-        return outer;
-    }
-
-    private TextView small(String s, String base, Runnable onClick) {
-        TextView b = Ui.button(this, s, false, onClick);
-        b.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
-        b.setContentDescription(s + " " + base);
-        return b;
+        });
     }
 
     private void move(String symbol, boolean up) {
@@ -508,7 +529,7 @@ public class CoinsActivity extends BaseActivity {
             return x -> {
                 if (x.page == null) return;
                 x.page.list.announceForAccessibility(Words.base(symbol) + " 現在排第 " + position);
-                x.page.refocus = (up ? "上移 " : "下移 ") + Words.base(symbol);
+                x.page.refocus = place(Words.base(symbol));
             };
         });
     }

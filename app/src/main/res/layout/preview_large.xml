@@ -55,7 +55,7 @@
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="@string/sample_counts"
+                android:text="@string/sample_today"
                 android:textColor="@color/ink"
                 android:textSize="11.5dp" />
         </LinearLayout>
@@ -72,199 +72,184 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="16dp"
         android:orientation="vertical">
 
-        <LinearLayout
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingTop="3dp"
-            android:paddingBottom="3dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_btc"
-                android:textColor="@color/ink"
-                android:textSize="13dp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_move"
-                android:textColor="@color/warn"
-                android:textSize="12.5dp"
-                android:textStyle="bold" />
-        </LinearLayout>
+            android:layout_height="1dp"
+            android:background="@color/line" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="50dp"
             android:orientation="horizontal"
-            android:paddingTop="3dp"
-            android:paddingBottom="3dp">
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
-            <TextView
+            <ImageView
+                android:src="@drawable/coin_btc"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:importantForAccessibility="no" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView style="@style/TileName" android:text="@string/sample_btc" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/sample_move" android:textColor="@color/sub" android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_short_term"
-                android:textColor="@color/sub"
-                android:textSize="11.5dp" />
+                android:layout_marginStart="6dp"
+                android:gravity="end"
+                android:orientation="vertical">
+                <ImageView style="@style/TileSpark" android:src="@drawable/sample_up" android:tint="@color/up" />
+                <TextView style="@style/TileChange" android:text="@string/sample_btc_change" android:textColor="@color/up" />
+            </LinearLayout>
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_no"
-                android:textColor="@color/ink"
-                android:textSize="12.5dp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_short_why"
-                android:textColor="@color/sub"
-                android:textSize="11.5dp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingTop="3dp"
-            android:paddingBottom="3dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_long_term"
-                android:textColor="@color/sub"
-                android:textSize="11.5dp" />
-
-            <TextView
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_long_why"
-                android:textColor="@color/sub"
-                android:textSize="11.5dp" />
-        </LinearLayout>
+                android:gravity="end"
+                android:minWidth="60dp"
+                android:orientation="vertical">
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingTop="3dp"
-            android:paddingBottom="3dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_sol"
-                android:textColor="@color/ink"
-                android:textSize="13dp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_open"
-                android:textColor="@color/accent"
-                android:textSize="12.5dp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_long"
-                android:textColor="@color/up"
-                android:textSize="12.5dp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_sol_why"
-                android:textColor="@color/sub"
-                android:textSize="11.5dp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingTop="3dp"
-            android:paddingBottom="3dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_bnb"
-                android:textColor="@color/ink"
-                android:textSize="13dp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_no"
-                android:textColor="@color/ink"
-                android:textSize="12.5dp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_bnb_why"
-                android:textColor="@color/sub"
-                android:textSize="11.5dp" />
+                <TextView style="@style/TilePrice" android:text="@string/sample_btc_price" />
+                <TextView style="@style/TilePill" android:text="@string/sample_act" android:background="@drawable/pill_act" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 
-    <TextView
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="16dp"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/line" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="50dp"
+            android:orientation="horizontal"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+
+            <ImageView
+                android:src="@drawable/coin_sol"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:importantForAccessibility="no" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView style="@style/TileName" android:text="@string/sample_sol" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/sample_sol_why" android:textColor="@color/sub" android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/sample_foot"
-                android:textColor="@color/sub"
-                android:textSize="11dp" />
+                android:layout_marginStart="6dp"
+                android:gravity="end"
+                android:orientation="vertical">
+                <ImageView style="@style/TileSpark" android:src="@drawable/sample_up" android:tint="@color/up" />
+                <TextView style="@style/TileChange" android:text="@string/sample_sol_change" android:textColor="@color/up" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:gravity="end"
+                android:minWidth="60dp"
+                android:orientation="vertical">
+
+                <TextView style="@style/TilePrice" android:text="@string/sample_sol_price" />
+                <TextView style="@style/TilePill" android:text="@string/sample_open_long" android:background="@drawable/pill_long" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="16dp"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/line" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="50dp"
+            android:orientation="horizontal"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+
+            <ImageView
+                android:src="@drawable/coin_bnb"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:importantForAccessibility="no" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView style="@style/TileName" android:text="@string/sample_bnb" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/sample_bnb_why" android:textColor="@color/sub" android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:gravity="end"
+                android:orientation="vertical">
+                <ImageView style="@style/TileSpark" android:src="@drawable/sample_down" android:tint="@color/down" />
+                <TextView style="@style/TileChange" android:text="@string/sample_bnb_change" android:textColor="@color/down" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:gravity="end"
+                android:minWidth="60dp"
+                android:orientation="vertical">
+
+                <TextView style="@style/TilePrice" android:text="@string/sample_bnb_price" />
+                <TextView style="@style/TilePill" android:text="@string/sample_no" android:textColor="@color/ink" android:background="@drawable/pill_calm" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>

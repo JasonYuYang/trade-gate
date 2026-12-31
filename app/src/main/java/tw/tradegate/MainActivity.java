@@ -1,12 +1,20 @@
 package tw.tradegate;
 
 import android.content.Intent;
+import android.widget.TextView;
+import android.view.ViewGroup;
+import android.content.ComponentName;
+import android.appwidget.AppWidgetManager;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 
 import tw.tradegate.core.board.Board;
@@ -83,33 +91,106 @@ public class MainActivity extends BaseActivity {
             return;
         }
         String status = Words.status(b, busy, zone);
-        content.addView(Words.statusIsWarning(b, busy) ? Ui.warn(this, status) : Ui.note(this, status), Ui.gap(this, 4));
+        content.addView(Ui.status(this, status, Words.statusIsWarning(b, busy)));
         LinearLayout sum = Ui.card(this);
-        sum.addView(Ui.heading(this, Words.counts(b)));
-        sum.addView(Ui.body(this, Words.openRisk(b)), Ui.gap(this, 4));
-        sum.addView(Ui.body(this, Words.nextEvent(b, zone)), Ui.gap(this, 2));
+        sum.addView(Ui.heading(this, Words.today(b)));
+        sum.addView(Ui.note(this, Words.openRiskFull(b)), Ui.gap(this, 4));
+        sum.addView(Ui.note(this, Words.nextEventFull(b, zone)), Ui.gap(this, 2));
         content.addView(sum, Ui.gap(this, 8));
-        content.addView(Ui.button(this, "↻ 更新", false, () -> Updates.now(this, null)), Ui.gap(this, 8));
-        content.addView(Ui.note(this, "點一個幣，看完整理由和下單數字。"), Ui.gap(this, 8));
-        for (Board.Row r : b.byUrgency()) content.addView(card(r), Ui.gap(this, 10));
+        if (!Widgets.any(this)) pin();
+        content.addView(Ui.note(this, "點一個幣，看原因和下單數字。線是近 30 天的收盤價。"), Ui.gap(this, 12));
+        LinearLayout list = Ui.card(this);
+        list.setPadding(0, 0, 0, 0);
+        list.setClipToOutline(true); // 按下去的底色不要蓋到圓角外面
+        boolean fresh = b.freshness == Board.Freshness.FRESH;
+        for (Board.Row r : b.byUrgency()) {
+            if (list.getChildCount() > 0) {
+                View line = Ui.hairline(this);
+                ((LinearLayout.LayoutParams) line.getLayoutParams()).leftMargin = Ui.dp(this, 62);
+                list.addView(line);
+            }
+            list.addView(card(r, fresh));
+        }
+        content.addView(list, Ui.gap(this, 8));
     }
 
-    private LinearLayout card(Board.Row r) {
+    /** 桌面上還沒有小工具時，給一個直接加上去的按鈕。桌面不支援就說怎麼手動加。 */
+    private void pin() {
         LinearLayout c = Ui.card(this);
+        c.addView(Ui.heading(this, "放到手機桌面"));
+        AppWidgetManager m = AppWidgetManager.getInstance(this);
+        if (m.isRequestPinAppWidgetSupported()) {
+            c.addView(Ui.note(this, "不用打開 App，在桌面就能看今天的結論。"), Ui.gap(this, 4));
+            LinearLayout two = Ui.row(this);
+            two.addView(Ui.button(this, "小（最要緊的）", true, () -> pin(m, MediumWidget.class)),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+            right.leftMargin = Ui.dp(this, 8);
+            two.addView(Ui.button(this, "大（全部幣）", true, () -> pin(m, LargeWidget.class)), right);
+            c.addView(two, Ui.gap(this, 8));
+        } else {
+            c.addView(Ui.note(this, "長按桌面空白處 → 小工具 → 找「開單守門」，拖到桌面。"), Ui.gap(this, 4));
+        }
+        content.addView(c, Ui.gap(this, 8));
+    }
+
+    private void pin(AppWidgetManager m, Class<?> type) {
+        m.requestPinAppWidget(new ComponentName(this, type), null, null);
+    }
+
+    private static LinearLayout.LayoutParams wrap() {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    /** 舊資料只畫灰線，不寫漲跌。 */
+    private LinearLayout trend(Trend t, boolean fresh) {
+        LinearLayout l = Ui.column(this);
+        l.setGravity(Gravity.END);
+        int color = !fresh ? R.color.old : t.up() ? R.color.up : R.color.down;
+        ImageView line = new ImageView(this);
+        line.setImageBitmap(t.draw(getResources().getDisplayMetrics().density));
+        line.setImageTintList(ColorStateList.valueOf(getColor(color)));
+        line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        l.addView(line, new LinearLayout.LayoutParams(Ui.dp(this, Trend.W), Ui.dp(this, Trend.H)));
+        if (fresh) l.addView(Ui.text(this, t.words(), 12, color), wrap());
+        return l;
+    }
+
+    private LinearLayout card(Board.Row r, boolean fresh) {
+        LinearLayout c = Ui.row(this);
+        c.setGravity(Gravity.TOP);
+        c.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        c.addView(CoinIcon.view(this, Words.base(r.symbol())));
+        LinearLayout words = Ui.column(this);
+        c.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Plan p = r.main();
-        String way = p == r.shortTerm ? "短期" : "";
-        android.widget.TextView head = Ui.heading(this, Words.base(r.symbol()) + "　" + way + Words.verdict(p));
-        if (p.canOpen()) head.setTextColor(getColor(R.color.accent));
-        c.addView(head);
-        for (StopAdvice s : r.stops) c.addView(Ui.warn(this, Words.stop(s)), Ui.gap(this, 4));
-        for (String reason : Words.reasons(r, p)) c.addView(Ui.note(this, "・" + reason), Ui.gap(this, 2));
+        LinearLayout head = Ui.row(this);
+        head.addView(Ui.heading(this, Words.base(r.symbol())), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Tile tile = Tile.of(r, fresh);
+        // 字放大時先讓出走勢，代號和價格才放得下
+        if (tile.trend() != null && getResources().getConfiguration().fontScale < 1.3f) head.addView(trend(tile.trend(), fresh));
+        LinearLayout right = Ui.column(this);
+        right.setGravity(Gravity.END);
+        right.setMinimumWidth(Ui.dp(this, 72));
+        if (tile.price() != null) {
+            TextView price = Ui.body(this, tile.price());
+            price.setTypeface(Typeface.DEFAULT_BOLD);
+            right.addView(price, wrap());
+        }
+        right.addView(Ui.pill(this, tile.pill(), tile.kind()), wrap());
+        LinearLayout.LayoutParams rp = wrap();
+        rp.leftMargin = Ui.dp(this, 10);
+        head.addView(right, rp);
+        words.addView(head);
+        for (StopAdvice s : r.stops) words.addView(Ui.warn(this, Words.stop(s)), Ui.gap(this, 4));
+        for (String reason : Words.explain(r, p)) words.addView(Ui.note(this, reason), Ui.gap(this, 2));
         if (Market.isMajor(r.symbol())) {
             Plan other = p == r.mid ? r.shortTerm : r.mid;
-            c.addView(Ui.note(this, Words.strategy(other.strategy) + "：" + Words.verdict(other)
-                    + "　長期：" + JudgeText.longVerdict(r)), Ui.gap(this, 4));
+            words.addView(Ui.note(this, Words.strategy(other.strategy) + "：" + Words.verdict(other)), Ui.gap(this, 4));
+            words.addView(Ui.note(this, "長期：" + JudgeText.longVerdict(r)), Ui.gap(this, 2));
         }
-        if (!r.check.tested) c.addView(Ui.warn(this, Words.UNTESTED), Ui.gap(this, 4));
-        c.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.line)), Ui.round(this, R.color.card, 14), null));
+        if (!r.check.tested) words.addView(Ui.warn(this, Words.UNTESTED), Ui.gap(this, 4));
+        c.setBackground(new RippleDrawable(ColorStateList.valueOf(getColor(R.color.line)), null, new ColorDrawable(getColor(R.color.card))));
         c.setMinimumHeight(Ui.dp(this, 48));
         c.setOnClickListener(v -> startActivity(JudgeActivity.intent(this, r.symbol())));
         c.setAccessibilityDelegate(new View.AccessibilityDelegate() {

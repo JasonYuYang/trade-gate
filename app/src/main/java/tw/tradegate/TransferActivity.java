@@ -70,6 +70,11 @@ public class TransferActivity extends BaseActivity {
     private int loads;
 
     @Override
+    protected Class<?> section() {
+        return LedgerActivity.class;
+    }
+
+    @Override
     protected String title() {
         return "匯出、匯入";
     }

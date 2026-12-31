@@ -118,8 +118,10 @@ final class Widgets {
         boolean list = large && l.message.isEmpty();
         rv.setViewVisibility(R.id.list, list ? View.VISIBLE : View.GONE);
         rv.setViewVisibility(R.id.body, list ? View.GONE : View.VISIBLE);
+        // 有走勢和價格時才需要欄名
+        rv.setViewVisibility(R.id.cols, list && fresh(s) && !big(c) && w >= TREND_WIDTH ? View.VISIBLE : View.GONE);
         if (list) {
-            list(c, rv, id, s, w, m);
+            list(c, rv, id, s, w);
             return rv;
         }
         int pad = px(c, l.rowPad);
@@ -134,7 +136,11 @@ final class Widgets {
         return rv;
     }
 
-    private static void list(Context c, RemoteViews rv, int id, Face.Source s, float w, Face.Measure m) {
+    static boolean fresh(Face.Source s) {
+        return s.board != null && s.board.freshness == Board.Freshness.FRESH;
+    }
+
+    private static void list(Context c, RemoteViews rv, int id, Face.Source s, float w) {
         // 清單裡每一行共用一個，再由各行補上是哪個幣；系統要補資料，所以只能是可變的。目標是寫死的
         rv.setPendingIntentTemplate(R.id.list, PendingIntent.getActivity(c, 1, main(c),
                 PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0)));
@@ -142,7 +148,7 @@ final class Widgets {
             RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder()
                     .setViewTypeCount(1).setHasStableIds(false);
             long i = 0;
-            for (Board.Row r : Face.list(s)) items.addItem(i++, item(c, r, w, m));
+            for (Board.Row r : Face.list(s)) items.addItem(i++, item(c, r, fresh(s), w));
             rv.setRemoteAdapter(R.id.list, items.build());
         } else {
             // 寬度寫進 data，不同小工具、不同寬度才會各有一份
@@ -151,11 +157,53 @@ final class Widgets {
         }
     }
 
-    static RemoteViews item(Context c, Board.Row r, float w, Face.Measure m) {
-        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.item);
-        lines(c, v, R.id.lines, Face.item(r, w, m), 1, m);
+    /** 比這窄就不畫走勢，把位置留給字。 */
+    private static final float TREND_WIDTH = 300;
+
+    private static boolean big(Context c) {
+        return c.getResources().getConfiguration().fontScale >= 1.3f;
+    }
+
+    static RemoteViews item(Context c, Board.Row r, boolean fresh, float width) {
+        Tile t = Tile.of(r, fresh);
+        // 字放大時，結論和價格改放在代號下面，才不會把代號擠掉
+        boolean big = big(c);
+        RemoteViews v = new RemoteViews(c.getPackageName(), big ? R.layout.tile_big : R.layout.tile);
+        v.setImageViewResource(R.id.icon, CoinIcon.id(c, t.base()));
+        v.setTextViewText(R.id.name, t.base());
+        v.setTextViewText(R.id.price, t.price());
+        v.setViewVisibility(R.id.price, t.price() == null ? View.GONE : View.VISIBLE);
+        if (!big) trend(c, v, width >= TREND_WIDTH ? t.trend() : null, fresh);
+        pill(v, R.id.pill_long, t, Tile.Kind.LONG);
+        pill(v, R.id.pill_short, t, Tile.Kind.SHORT);
+        pill(v, R.id.pill_act, t, Tile.Kind.ACT);
+        pill(v, R.id.pill_calm, t, Tile.Kind.CALM);
+        v.removeAllViews(R.id.lines);
+        for (Tile.Text x : t.lines()) {
+            RemoteViews line = new RemoteViews(c.getPackageName(), x.warn() ? R.layout.tile_warn : R.layout.tile_note);
+            line.setTextViewText(R.id.t, x.words());
+            v.addView(R.id.lines, line);
+        }
         v.setOnClickFillInIntent(R.id.item, new Intent().putExtra(MainActivity.EXTRA_SYMBOL, r.symbol()));
         return v;
+    }
+
+    /** 舊資料只畫灰線，不寫漲跌：和價格一樣，這裡沒有地方寫它是幾點的。 */
+    private static void trend(Context c, RemoteViews v, Trend t, boolean fresh) {
+        v.setViewVisibility(R.id.trend, t == null ? View.GONE : View.VISIBLE);
+        if (t == null) return;
+        int on = !fresh ? R.id.spark_old : t.up() ? R.id.spark_up : R.id.spark_down;
+        for (int id : new int[] {R.id.spark_up, R.id.spark_down, R.id.spark_old}) v.setViewVisibility(id, id == on ? View.VISIBLE : View.GONE);
+        v.setImageViewBitmap(on, t.draw(Math.min(2, c.getResources().getDisplayMetrics().density)));
+        int text = t.up() ? R.id.change_up : R.id.change_down;
+        for (int id : new int[] {R.id.change_up, R.id.change_down}) v.setViewVisibility(id, fresh && id == text ? View.VISIBLE : View.GONE);
+        v.setTextViewText(text, t.words());
+    }
+
+    /** 每種顏色各有一塊，只顯示一塊：顏色寫在版面裡，切換深淺色才會跟著變。 */
+    private static void pill(RemoteViews v, int id, Tile t, Tile.Kind kind) {
+        v.setViewVisibility(id, t.kind() == kind ? View.VISIBLE : View.GONE);
+        v.setTextViewText(id, t.pill());
     }
 
     /** 清單裡只有一句話的一行（讀取中、讀不到）。 */
@@ -201,10 +249,22 @@ final class Widgets {
             Face.Piece p = l.pieces.get(i);
             // 只有後面還有東西時才需要對齊
             float extra = i + 1 < l.pieces.size() ? Math.max(0, p.min - p.width(m, k)) + Face.GAP : 0;
+            if (p.icon != null) v.addView(R.id.line, icon(c, p.icon, Face.icon(m, k)));
             for (int j = 0; j < p.segs.size(); j++) {
                 v.addView(R.id.line, text(c, p.segs.get(j), k, 0, j + 1 < p.segs.size() ? 0 : extra, m));
             }
         }
+        return v;
+    }
+
+    /** 用 App 內建的圖，只傳編號：幣多的時候，傳整張圖會超過系統一次能送的大小。 */
+    private static RemoteViews icon(Context c, String base, float size) {
+        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.t_icon);
+        v.setImageViewResource(R.id.t, CoinIcon.id(c, base));
+        int s = px(c, size), gap = px(c, Face.ICON_GAP);
+        v.setInt(R.id.t, "setMaxHeight", s);
+        v.setInt(R.id.t, "setMaxWidth", s + gap);
+        v.setViewPadding(R.id.t, 0, 0, gap, 0);
         return v;
     }
 
@@ -231,7 +291,6 @@ final class Widgets {
             case INK: return R.layout.t_ink;
             case OLD: return R.layout.t_old;
             case WARN: return R.layout.t_warn;
-            case ACCENT: return R.layout.t_accent;
             case UP: return R.layout.t_up;
             case DOWN: return R.layout.t_down;
             default: return R.layout.t_sub;

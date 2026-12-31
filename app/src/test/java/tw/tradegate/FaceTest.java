@@ -2,6 +2,7 @@ package tw.tradegate;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -118,12 +119,11 @@ public class FaceTest {
     public void severalHoldingsOnOneCoin() {
         Board.Row btc = row(Scene.held(), "BTCUSDT");
         assertEquals("BTC 短期：價格碰過止損 97.1，請確認是否已出場 另 1 筆持倉", line(Face.brief(btc)));
-        List<String> full = Face.full(btc).stream().map(FaceTest::line).collect(Collectors.toList());
-        assertEquals("BTC 短期：價格碰過止損 97.1，請確認是否已出場", full.get(0));
-        assertEquals("中期：今天把止損移到 99.459", full.get(1));
-        assertEquals("中期 不開 這個幣已有持倉", full.get(2));
-        assertTrue(full.get(3), full.get(3).startsWith("短期 "));
-        assertTrue(full.get(4), full.get(4).startsWith("長期 目標 "));
+        Tile t = Tile.of(btc, true);
+        assertEquals("要處理", t.pill());
+        assertEquals(new Tile.Text("短期：價格碰過止損 97.1，請確認是否已出場", true), t.lines().get(0));
+        assertEquals(new Tile.Text("中期：今天把止損移到 99.459", true), t.lines().get(1));
+        assertTrue(t.lines().get(2).words(), t.lines().get(2).words().contains("・長期目標 "));
     }
 
     @Test
@@ -136,9 +136,11 @@ public class FaceTest {
     @Test
     public void largeShowsShortAndLongOnlyForMajors() {
         Scene s = Scene.normal();
-        assertEquals(3, Face.full(row(s, "BTCUSDT")).size());
-        assertEquals(3, Face.full(row(s, "ETHUSDT")).size());
-        assertEquals(1, Face.full(row(s, "SOLUSDT")).size());
+        assertTrue(Tile.of(row(s, "BTCUSDT"), true).lines().get(1).words().startsWith("短期"));
+        assertTrue(Tile.of(row(s, "ETHUSDT"), true).lines().get(1).words().startsWith("短期"));
+        assertEquals(1, Tile.of(row(s, "SOLUSDT"), true).lines().size());
+        assertNotNull(Tile.of(row(s, "SOLUSDT"), true).price());
+        assertNull("舊資料不放價格", Tile.of(row(s, "SOLUSDT"), false).price());
         assertEquals(8, Face.list(s.source()).size());
     }
 
@@ -146,24 +148,52 @@ public class FaceTest {
     public void untestedCoinIsMarked() {
         Board.Row pepe = row(new Scene().coins("PEPEUSDT").up("PEPEUSDT").refresh(), "PEPEUSDT");
         assertTrue(line(Face.brief(pepe)), line(Face.brief(pepe)).startsWith("PEPE 可開多 未回測 突破"));
-        assertTrue(line(Face.full(pepe).get(0)).contains("未回測"));
+        assertTrue(Tile.of(pepe, true).lines().contains(new Tile.Text("未回測", true)));
         assertTrue(line(Face.tight(pepe, false)).contains("未回測"));
     }
 
-    /** 可開是藍色；紅綠只在「多」「空」那個字上。 */
+    /** 走勢：剛好 30 天的漲跌；不足 30 天或中間缺一天就不畫。 */
+    @Test
+    public void trendNeedsThirtyUnbrokenDays() {
+        List<tw.tradegate.core.data.Candle> daily = row(Scene.normal(), "SOLUSDT").coin.daily.value;
+        int n = daily.size();
+        double first = daily.get(n - 31).bar.close, last = daily.get(n - 1).bar.close;
+        assertEquals(last / first - 1, Trend.of(daily).change(), 1e-12);
+        assertNotNull(Trend.of(daily.subList(n - 31, n)));
+        assertNull(Trend.of(daily.subList(n - 30, n)));
+        List<tw.tradegate.core.data.Candle> gap = new ArrayList<>(daily);
+        gap.remove(n - 5);
+        assertNull(Trend.of(gap));
+        assertNull(Trend.of(null));
+        assertEquals("+5.2%", new Trend(new double[] {100, 105.2}).words());
+        assertEquals("−3.1%", new Trend(new double[] {100, 96.9}).words());
+        assertEquals("0.0%", new Trend(new double[] {100, 99.99}).words());
+    }
+
+    /** 止損的話要寫得下：好幾筆要處理時不畫走勢，舊資料的持倉也不畫。 */
+    @Test
+    public void trendGivesWayToStops() {
+        assertNull(Tile.of(row(Scene.held(), "BTCUSDT"), true).trend());
+        assertNotNull(Tile.of(row(Scene.held(), "SOLUSDT"), true).trend());
+        assertNull(Tile.of(row(Scene.held(), "SOLUSDT"), false).trend());
+        assertEquals(Tile.Kind.SHORT, Tile.of(row(Scene.normal(), "BTCUSDT"), true).kind());
+        assertEquals(Tile.Kind.LONG, Tile.of(row(Scene.normal(), "SOLUSDT"), true).kind());
+    }
+
+    /** 可開多是綠、可開空是紅，顏色一定跟著寫明方向的字。 */
     @Test
     public void colours() {
         List<Face.Seg> all = new ArrayList<>();
         for (Scene s : List.of(Scene.normal(), Scene.held(), Scene.stale())) {
-            for (Board.Row r : s.board().rows) for (List<Face.Piece> b : Face.full(r)) for (Face.Piece p : b) all.addAll(p.segs);
+            for (Board.Row r : s.board().rows) for (Face.Piece p : Face.brief(r)) all.addAll(p.segs);
         }
         int up = 0, down = 0;
         for (Face.Seg s : all) {
             if (s.tone == Face.Tone.UP) up++;
             if (s.tone == Face.Tone.DOWN) down++;
-            if (s.tone == Face.Tone.UP) assertEquals("多", s.text);
-            if (s.tone == Face.Tone.DOWN) assertEquals("空", s.text);
-            if (s.text.contains("可開")) assertEquals(Face.Tone.ACCENT, s.tone);
+            if (s.tone == Face.Tone.UP) assertTrue(s.text, s.text.endsWith("多"));
+            if (s.tone == Face.Tone.DOWN) assertTrue(s.text, s.text.endsWith("空"));
+            if (s.text.contains("可開")) assertTrue(s.tone == Face.Tone.UP || s.tone == Face.Tone.DOWN);
         }
         assertTrue(up > 0 && down > 0);
     }
@@ -176,7 +206,7 @@ public class FaceTest {
             Face.Layout l = Face.medium(s, 380, 600, ONE);
             StringBuilder b = new StringBuilder();
             for (List<Face.Line> r : l.rowLines) b.append(text(r));
-            for (Board.Row r : s.board.rows) for (List<Face.Piece> p : Face.full(r)) b.append(line(p));
+            for (Board.Row r : s.board.rows) b.append(Tile.of(r, false));
             assertFalse(b.toString(), b.toString().contains("可開") || b.toString().contains("移到"));
             assertTrue(text(l.head).toString(), text(l.head).toString().contains("12/30 08:02"));
             assertEquals(Face.Tone.OLD, l.foot.get(0).pieces.get(0).segs.get(0).tone);

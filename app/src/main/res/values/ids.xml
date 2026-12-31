@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 幣種頁：報讀時的動作 -->
+    <item name="move_up" type="id" />
+    <item name="move_down" type="id" />
+</resources>

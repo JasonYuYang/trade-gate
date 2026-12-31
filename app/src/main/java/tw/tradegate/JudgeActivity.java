@@ -20,6 +20,7 @@ import tw.tradegate.core.board.Plan;
 import tw.tradegate.core.board.StopAdvice;
 import tw.tradegate.core.board.Words;
 import tw.tradegate.rules.CoinCheck;
+import tw.tradegate.rules.LongTerm;
 import tw.tradegate.rules.Strategy;
 
 import java.time.ZoneId;
@@ -50,7 +51,7 @@ public class JudgeActivity extends BaseActivity {
             edit.setSaveEnabled(false); // 自己存，編號每次都不同
             edit.setEnabled(false);
             name.setLabelFor(edit.getId());
-            into.addView(edit, Ui.gap(JudgeActivity.this, 0));
+            into.addView(edit, Ui.gap(JudgeActivity.this, 4));
             hint = Ui.warn(JudgeActivity.this, "");
             hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             into.addView(hint, Ui.gap(JudgeActivity.this, 0));
@@ -64,10 +65,17 @@ public class JudgeActivity extends BaseActivity {
                 @Override
                 public void afterTextChanged(Editable e) {
                     check();
-                    if (!filling) typed();
+                    if (!filling) {
+                        arrange();
+                        typed();
+                    }
                 }
             });
             check();
+        }
+
+        boolean needsAttention() {
+            return edit.length() == 0 || hint.length() > 0;
         }
 
         NumberInput read() {
@@ -91,9 +99,20 @@ public class JudgeActivity extends BaseActivity {
     private Field equity, risk, reward;
     /** 程式正在填欄位，不是使用者在打字。 */
     private boolean filling, filled, waiting, changed;
+    /** 計算用的數字平常收起來。 */
+    private boolean opened;
+    /** 三個數字填好後收成一行，下單數字才不會被擠到下面。 */
+    private boolean editing;
+    private LinearLayout form;
+    private TextView summary, edit;
 
     static Intent intent(Context c, String symbol) {
         return new Intent(c, JudgeActivity.class).putExtra(MainActivity.EXTRA_SYMBOL, symbol);
+    }
+
+    @Override
+    protected Class<?> section() {
+        return MainActivity.class;
     }
 
     @Override
@@ -106,6 +125,8 @@ public class JudgeActivity extends BaseActivity {
         String s = getIntent().getStringExtra(MainActivity.EXTRA_SYMBOL);
         symbol = s == null ? "" : s;
         restored = state;
+        opened = state != null && state.getBoolean("opened");
+        editing = state != null && state.getBoolean("editing");
         super.onCreate(state);
     }
 
@@ -115,19 +136,33 @@ public class JudgeActivity extends BaseActivity {
         verdicts = Ui.column(this);
         content.addView(verdicts);
         LinearLayout in = Ui.card(this);
-        in.addView(Ui.heading(this, "你填的三個數字"));
-        in.addView(Ui.note(this, "只存在這支手機，每個幣共用。"), Ui.gap(this, 2));
-        equity = new Field(in, "總資金（USDT）", "例如 10000", NumberInput::equity);
-        risk = new Field(in, "每筆風險（%）", "例如 0.5", NumberInput::risk);
-        in.addView(Ui.note(this, "碰到止損時，最多虧總資金的百分之幾。"), Ui.gap(this, 2));
-        reward = new Field(in, "想要的盈虧比（倍）", "2 到 5", NumberInput::rewardRisk);
-        in.addView(Ui.note(this, "目標賺多少 ÷ 止損虧多少。"), Ui.gap(this, 2));
-        in.addView(Ui.note(this, JudgeText.REALITY), Ui.gap(this, 6));
+        LinearLayout top = Ui.row(this);
+        LinearLayout words = Ui.column(this);
+        words.addView(Ui.heading(this, "你填的三個數字"));
+        summary = Ui.note(this, "");
+        words.addView(summary, Ui.gap(this, 2));
+        top.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        edit = Ui.button(this, "修改", false, () -> {
+            editing = !editing;
+            arrange();
+        });
+        edit.setVisibility(View.GONE);
+        top.addView(edit);
+        in.addView(top);
+        form = Ui.column(this);
+        form.setVisibility(View.GONE);
+        in.addView(form);
+        equity = new Field(form, "總資金（USDT）", "例如 10000", NumberInput::equity);
+        risk = new Field(form, "每筆風險（%）", "例如 0.5", NumberInput::risk);
+        form.addView(Ui.note(this, "碰到止損時，最多虧總資金的百分之幾。"), Ui.gap(this, 2));
+        reward = new Field(form, "想要的盈虧比（倍）", "2 到 5", NumberInput::rewardRisk);
+        form.addView(Ui.note(this, "目標賺多少 ÷ 止損虧多少。"), Ui.gap(this, 2));
         content.addView(in, Ui.gap(this, 10));
         orders = Ui.column(this);
         content.addView(orders);
         LinearLayout remind = Ui.card(this);
         remind.addView(Ui.warn(this, JudgeText.STOP_REMINDER));
+        remind.addView(Ui.note(this, JudgeText.REALITY), Ui.gap(this, 6));
         content.addView(remind, Ui.gap(this, 10));
         details = Ui.column(this);
         content.addView(details);
@@ -150,6 +185,8 @@ public class JudgeActivity extends BaseActivity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        out.putBoolean("opened", opened);
+        out.putBoolean("editing", editing);
         if (!filled) return;
         out.putString("equity", equity.edit.getText().toString());
         out.putString("risk", risk.edit.getText().toString());
@@ -194,6 +231,20 @@ public class JudgeActivity extends BaseActivity {
         set(risk, b, "risk", NumberInput.showPercent(m.risk));
         set(reward, b, "reward", NumberInput.show(m.rewardRisk));
         filling = false;
+        arrange();
+    }
+
+    /** 收起或打開三個欄位。還沒填、填錯或有提醒時一定打開，不能把問題藏起來。 */
+    private void arrange() {
+        if (!filled) return;
+        boolean attention = equity.needsAttention() || risk.needsAttention() || reward.needsAttention();
+        if (attention) editing = true;
+        form.setVisibility(editing ? View.VISIBLE : View.GONE);
+        edit.setVisibility(attention ? View.GONE : View.VISIBLE);
+        edit.setText(editing ? "收起" : "修改");
+        edit.setContentDescription(editing ? "收起三個數字" : "修改三個數字");
+        summary.setText(editing ? "只存在這支手機，每個幣共用。" : "總資金 " + equity.edit.getText() + " USDT・風險 "
+                + risk.edit.getText() + "%・盈虧比 " + reward.edit.getText());
     }
 
     private static void set(Field f, Bundle b, String key, String saved) {
@@ -252,8 +303,7 @@ public class JudgeActivity extends BaseActivity {
         }
         ZoneId zone = ZoneId.systemDefault();
         String status = Words.status(m.board, m.busy, zone);
-        verdicts.addView(Words.statusIsWarning(m.board, m.busy) ? Ui.warn(this, status) : Ui.note(this, status));
-        verdicts.addView(Ui.button(this, "↻ 更新", false, () -> Updates.now(this, null)), Ui.gap(this, 8));
+        verdicts.addView(Ui.status(this, status, Words.statusIsWarning(m.board, m.busy)));
         if (!row.check.tested) {
             LinearLayout c = Ui.card(this);
             c.addView(Ui.warn(this, Words.UNTESTED));
@@ -269,15 +319,27 @@ public class JudgeActivity extends BaseActivity {
         }
         for (Plan p : List.of(row.mid, row.shortTerm)) {
             if (JudgeText.shown(symbol, p.strategy)) {
-                verdict(Words.strategy(p.strategy) + "：" + Words.verdict(p), p.canOpen(), Words.reasons(row, p));
+                verdict(Words.strategy(p.strategy), Words.verdict(p), Tile.kind(p), Words.explain(row, p));
             }
         }
         if (JudgeText.shown(symbol, Strategy.LONG_TERM)) {
-            verdict("長期：" + JudgeText.longVerdict(row), false, JudgeText.longReasons(row, m.equity));
+            verdict("長期", JudgeText.longVerdict(row),
+                    row.longAdvice == LongTerm.Advice.SELL_ALL ? Tile.Kind.ACT : Tile.Kind.CALM, JudgeText.longReasons(row, m.equity));
         }
         orders(m, row, zone);
+        details(row, m, zone);
+    }
+
+    private void details(Board.Row row, Model m, ZoneId zone) {
+        details.removeAllViews();
+        TextView toggle = Ui.button(this, opened ? "收起計算用的數字 ▲" : "看計算用的數字和資料時間 ▼", false, () -> {
+            opened = !opened;
+            details(row, m, zone);
+        });
+        details.addView(toggle, Ui.gap(this, 10));
+        if (!opened) return;
         LinearLayout c = Ui.card(this);
-        c.addView(Ui.heading(this, "指標（自動帶入）"));
+        c.addView(Ui.heading(this, "計算用的數字"));
         lines(c, JudgeText.indicators(row, m.board.now));
         if (row.mid.signal.kind != CoinCheck.Kind.SIGNAL) c.addView(Ui.note(this, "中期沒有訊號時，止損和距離不能拿來下單。"), Ui.gap(this, 4));
         details.addView(c, Ui.gap(this, 10));
@@ -287,12 +349,13 @@ public class JudgeActivity extends BaseActivity {
         details.addView(c, Ui.gap(this, 10));
     }
 
-    private void verdict(String head, boolean open, List<String> reasons) {
+    private void verdict(String head, String result, Tile.Kind kind, List<String> reasons) {
         LinearLayout c = Ui.card(this);
-        TextView h = Ui.heading(this, head);
-        if (open) h.setTextColor(getColor(R.color.accent));
-        c.addView(h);
-        for (String s : reasons) c.addView(Ui.body(this, "・" + s), Ui.gap(this, 3));
+        LinearLayout top = Ui.row(this);
+        top.addView(Ui.heading(this, head), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        top.addView(Ui.pill(this, result, kind));
+        c.addView(top);
+        for (String s : reasons) c.addView(Ui.body(this, s), Ui.gap(this, 6));
         verdicts.addView(c, Ui.gap(this, 10));
     }
 
@@ -303,6 +366,12 @@ public class JudgeActivity extends BaseActivity {
         if (!valid()) {
             LinearLayout c = Ui.card(this);
             c.addView(Ui.warn(this, "欄位有錯，先不算下單數字。上面的結論用的是上次存的數字。"));
+            orders.addView(c, Ui.gap(this, 10));
+            return;
+        }
+        if (row.mid.signal.kind != CoinCheck.Kind.SIGNAL && row.shortTerm.signal.kind != CoinCheck.Kind.SIGNAL) {
+            LinearLayout c = Ui.card(this);
+            c.addView(Ui.body(this, "現在沒有可以做的訊號，所以沒有下單數字。"));
             orders.addView(c, Ui.gap(this, 10));
             return;
         }
@@ -323,6 +392,13 @@ public class JudgeActivity extends BaseActivity {
     }
 
     private void lines(LinearLayout into, List<JudgeText.Line> lines) {
-        for (JudgeText.Line l : lines) into.addView(Ui.pair(this, l.name(), l.value()));
+        for (JudgeText.Line l : lines) {
+            LinearLayout p = Ui.pair(this, l.name(), l.value());
+            // 下單時真的要抄的兩個數字
+            if (l.name().equals("數量") || l.name().equals("止損價")) {
+                ((TextView) p.getChildAt(1)).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            }
+            into.addView(p);
+        }
     }
 }

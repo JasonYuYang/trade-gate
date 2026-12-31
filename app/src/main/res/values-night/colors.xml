@@ -15,4 +15,5 @@
     <color name="warn">#FFB340</color>
     <!-- 舊資料的數字 -->
     <color name="old">#8E8E93</color>
+    <!-- 小工具清單裡的一塊 -->
 </resources>
