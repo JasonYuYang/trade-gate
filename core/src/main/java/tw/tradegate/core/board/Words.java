@@ -171,7 +171,7 @@ public final class Words {
         }
         for (Gate.Reason g : s.gate.blocks) out.add(gate(g, p, r));
         for (Limits.Block b : p.blocks) out.add(limit(b, p));
-        if (p.slot != null && p.slot.outcome != Allocator.Outcome.OPEN) out.add(slot(p));
+        if (p.slot != null && p.slot.outcome != Allocator.Outcome.OPEN) out.add(slot(p, r));
         if (s.gate.decision == Gate.Decision.NO_OPEN && s.gate.blocks.isEmpty()) out.add("兩個以上減半條件，不開");
         if (p.priceMissing) out.add((s.market == Market.FUTURES ? "合約" : "") + "價格未取得，無法判斷");
         for (Gate.Reason g : s.gate.unknowns) out.add(gate(g, p, r));
@@ -181,7 +181,7 @@ public final class Words {
     }
 
     private static String signal(Direction d, boolean mid) {
-        String line = mid ? "20 日" : "前 55 根 4 小時";
+        String line = mid ? " 20 日" : "前 55 根 4 小時";
         return d == Direction.LONG ? "突破" + line + "高點" : "跌破" + line + "低點";
     }
 
@@ -253,9 +253,11 @@ public final class Words {
         }
     }
 
-    private static String slot(Plan p) {
+    private static String slot(Plan p, Board.Row r) {
         switch (p.slot.outcome) {
-            case ALREADY_HELD: return "這個幣已有持倉";
+            case ALREADY_HELD:
+                // 沒有持倉卻被擋，是因為同一天的中期訊號排在前面
+                return r.held() ? "這個幣已有持倉" : "中期已有訊號，同一個幣不開第二筆";
             case QUOTA_FULL: return "風險額度已滿（" + percent(RuleConfig.TOTAL_RISK_CAP) + "）";
             case INSUFFICIENT_FUNDS: return "資金不足，跳過";
             default: return "現價已越過止損";

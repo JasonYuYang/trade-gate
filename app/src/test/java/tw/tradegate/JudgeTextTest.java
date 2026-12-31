@@ -1,0 +1,148 @@
+package tw.tradegate;
+
+import static org.junit.Assert.*;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+
+import tw.tradegate.core.board.Board;
+import tw.tradegate.core.board.Plan;
+
+import java.time.ZoneId;
+import java.util.List;
+
+/** 資料走真的讀取流程（要解析 JSON，所以用 Robolectric）。 */
+@RunWith(RobolectricTestRunner.class)
+public class JudgeTextTest {
+    private static final ZoneId TAIPEI = ZoneId.of("Asia/Taipei");
+    private final FakeMarket m = new FakeMarket();
+
+    private JudgeText.Order mid(String symbol) {
+        Board.Row r = m.row(symbol);
+        return order(r, r.mid);
+    }
+
+    private JudgeText.Order order(Board.Row r, Plan p) {
+        return JudgeText.order(r, p, m.app.settings.equity(), m.app.settings.risk(), m.app.settings.rewardRisk(), m.now, TAIPEI);
+    }
+
+    private static String value(JudgeText.Order o, String name) {
+        return value(o.lines(), name);
+    }
+
+    private static String value(List<JudgeText.Line> lines, String name) {
+        for (JudgeText.Line l : lines) if (l.name().startsWith(name)) return l.value();
+        return null;
+    }
+
+    @Test public void spotShowsNoFuturesNumbers() {
+        m.trend.put("SOLUSDT", 1);
+        m.app.settings.setEquity(10_000.0);
+        m.refresh();
+        JudgeText.Order o = mid("SOLUSDT");
+        assertNull(o.none());
+        assertEquals("現貨", value(o, "市場"));
+        for (String s : new String[] {"槓桿", "逐倉保證金", "強平價"}) assertNull(s, value(o, s));
+        Plan p = m.row("SOLUSDT").mid;
+        double stop = p.slot.candidate.stop;
+        assertEquals(tw.tradegate.core.board.Words.price(124 + 2 * (124 - stop)), value(o, "目標價"));
+        assertTrue(o.notes().toString(), o.notes().isEmpty());
+        assertTrue(value(o, "現價（08:02"), value(o, "現價（08:02") != null);
+    }
+
+    @Test public void futuresNumbersAreLabelledEstimates() {
+        m.trend.put("BTCUSDT", -1);
+        m.app.settings.setEquity(10_000.0);
+        m.refresh();
+        JudgeText.Order o = mid("BTCUSDT");
+        assertEquals("USDⓈ-M 永續，逐倉", value(o, "市場"));
+        assertEquals("做空", value(o, "方向"));
+        for (String s : new String[] {"槓桿（估算）", "逐倉保證金（估算）", "強平價（估算）", "碰到止損約虧（估算，含成本）"}) {
+            assertNotNull(s, value(o, s));
+        }
+    }
+
+    @Test public void noNumbersWithoutAReason() {
+        m.trend.put("SOLUSDT", 1);
+        m.trend.put("XRPUSDT", -1);
+        m.trend.put("BTCUSDT", -1);
+        m.history.put("SUIUSDT", 150);
+        m.futuresBlocked = true;
+        m.refresh();
+        assertTrue(mid("SOLUSDT").none().contains("還沒填總資金"));
+        assertTrue(mid("XRPUSDT").none().contains("沒有可以做的訊號"));
+        assertTrue(mid("BNBUSDT").none().contains("沒有可以做的訊號"));
+        assertTrue(mid("SUIUSDT").none().contains("資料不足"));
+        assertTrue(mid("BTCUSDT").none().contains("合約價格未取得"));
+        for (String s : new String[] {"SOLUSDT", "XRPUSDT", "BNBUSDT", "SUIUSDT", "BTCUSDT"}) assertTrue(mid(s).lines().isEmpty());
+        // 不開的時候也不給數字
+        m.app.settings.setEquity(10_000.0);
+        m.app.settings.setRisk(0.03);
+        assertTrue(mid("SOLUSDT").none().contains("不開"));
+    }
+
+    @Test public void tooLittleMoneySaysHowMuch() {
+        m.trend.put("BTCUSDT", -1);
+        m.app.settings.setEquity(300.0);
+        m.refresh();
+        JudgeText.Order o = mid("BTCUSDT");
+        assertEquals("資金不足，跳過", o.none());
+        assertEquals(1, o.lines().size());
+        double need = m.row("BTCUSDT").mid.slot.size.requiredCapital;
+        assertTrue(need > 300);
+        assertEquals(tw.tradegate.core.board.Words.usdt(need) + " USDT", o.lines().get(0).value());
+        // 照它說的填，就真的下得了
+        m.app.settings.setEquity(need);
+        assertNull(mid("BTCUSDT").none());
+    }
+
+    @Test public void reductionsAreVisible() {
+        m.trend.put("SOLUSDT", 1);
+        m.trend.put("BNBUSDT", 1);
+        m.trend.put("SUIUSDT", 1);
+        m.app.settings.setEquity(10_000.0);
+        m.app.settings.setRisk(0.02);
+        m.refresh();
+        String capped = mid("SOLUSDT").notes().toString();
+        double d = m.row("SOLUSDT").mid.slot.size.stopDist;
+        assertEquals(d + " " + capped, 0.02 / (d + 0.0026) > 0.5, capped.contains("0.5 倍"));
+        // 第二、三筆前面已經用掉現金
+        m.app.settings.setRisk(0.0066);
+        String text = "";
+        for (String s : new String[] {"SOLUSDT", "BNBUSDT", "SUIUSDT"}) {
+            JudgeText.Order o = mid(s);
+            Plan p = m.row(s).mid;
+            double want = 10_000 * 0.0066 / (p.slot.size.stopDist + 0.0026), got = p.slot.size.notional;
+            assertEquals(s, want - got > want * 0.01, o.notes().toString().contains("數量已縮小"));
+            text += o.notes();
+        }
+        assertFalse(text, text.contains("合約"));
+    }
+
+    @Test public void indicatorsNeverInventFunding() {
+        m.futuresBlocked = true;
+        m.refresh();
+        assertEquals("未取得", value(JudgeText.indicators(m.row("BTCUSDT"), m.now), "7 日平均資金費率"));
+        assertTrue(value(JudgeText.times(m.row("BTCUSDT"), m.now, TAIPEI), "資金費率讀取").contains("所在地區不能讀"));
+        assertTrue(value(JudgeText.indicators(m.row("SOLUSDT"), m.now), "7 日平均資金費率").contains("不適用"));
+        // 0.0096% 不能進位成門檻的 0.01%
+        assertEquals("0.0096%", JudgeText.funding(0.000096));
+        assertEquals("-0.0010%", JudgeText.funding(-0.00001));
+        FakeMarket few = new FakeMarket();
+        few.history.put("SUIUSDT", 150);
+        few.refresh();
+        assertEquals("天數不夠", value(JudgeText.indicators(few.row("SUIUSDT"), few.now), "200 日均線"));
+        FakeMarket empty = new FakeMarket();
+        assertEquals("未取得", value(JudgeText.indicators(empty.row("BTCUSDT"), empty.now), "200 日均線"));
+    }
+
+    @Test public void longTermExplainsItself() {
+        m.trend.put("BTCUSDT", 1);
+        m.refresh();
+        assertTrue(JudgeText.longReasons(m.row("BTCUSDT"), null).toString().contains("還沒填總資金"));
+        m.app.settings.setEquity(10_000.0);
+        assertEquals("低於目標，可調整", JudgeText.longVerdict(m.row("BTCUSDT")));
+        assertTrue(JudgeText.longReasons(m.row("BTCUSDT"), 10_000.0).get(0).contains("20 日開"));
+    }
+}

@@ -15,6 +15,8 @@ abstract class BaseActivity extends Activity {
     /** 底部分頁；新的頁在這裡加一行。 */
     private static final Object[][] TABS = {
             {"判斷", MainActivity.class},
+            {"幣種", CoinsActivity.class},
+            {"說明", HelpActivity.class},
     };
 
     protected LinearLayout content;
