@@ -17,8 +17,13 @@ Android 主畫面小工具。每天台北 08:00 日線收盤後，顯示觀察�
 
 ## 安裝
 
-到 PR 或 main 的 Actions 結果下載 `trade-gate-debug-apk`。這是用臨時金鑰簽的測試版，
-每次的金鑰不同，更新前可能要先移除舊版，**移除會清掉帳本，請先匯出 JSON**。
+到 Actions 結果下載：
+
+- `trade-gate-apk`：合併進 main 後才有。用固定金鑰簽的，新版可以直接蓋過舊版，帳本會留著。
+- `trade-gate-debug-apk`：PR 和 main 都有，試畫面用。每次的金鑰不同，更新前可能要先移除舊版。
+
+**移除 App 會清掉帳本，請先匯出 JSON。** 從 debug 版換到固定金鑰版也要移除一次。
+固定金鑰的設定步驟在 `docs/signing.md`。
 
 ## 程式怎麼分
 

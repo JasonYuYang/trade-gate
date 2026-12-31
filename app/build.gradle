@@ -16,6 +16,19 @@ android {
         versionCode 1
         versionName '0.1.0'
     }
+    // 固定金鑰從環境變數讀，不進 repo（docs/signing.md）。沒設定時 release 不簽章，debug 照舊
+    def keystorePath = System.getenv('SIGNING_KEYSTORE')
+    if (keystorePath) {
+        signingConfigs {
+            fixed {
+                storeFile file(keystorePath)
+                storePassword System.getenv('SIGNING_PASSWORD')
+                keyAlias 'trade-gate'
+                keyPassword System.getenv('SIGNING_PASSWORD')
+            }
+        }
+        buildTypes.release.signingConfig signingConfigs.fixed
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

@@ -59,3 +59,4 @@
 | --- | --- | --- | --- |
 | D22 | 分支 | 每階段一個分支、一個 PR，後一個接在前一個上面 | 規格要求每階段一個 PR、同意才合併；我不合併 |
 | D23 | 模組 | `rules`（規則）、`core`（資料、清單、帳本、練習）都是純 Java，`app` 只放 Android 的部分 | 不用手機就能測 |
+| D29 | 簽章 | 固定金鑰放 GitHub 的 `release` Environment，只限 main；合併後 CI 才用它簽 release 版。PR 只出 debug 版 | 金鑰不進 repo，還沒審過的 PR 程式也碰不到。金鑰由使用者自己產生和備份，弄丟就不能再蓋過舊版。release 版不能用 adb 讀出帳本，debug 版可以 |

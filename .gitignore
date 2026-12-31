@@ -3,3 +3,6 @@ build/
 local.properties
 .claude/worktrees/
 __pycache__/
+*.p12
+*.jks
+*.keystore
