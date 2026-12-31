@@ -23,6 +23,8 @@ android {
     // 行事曆打包一份進 App，還沒下載過時用
     sourceSets {
         main.assets.srcDir layout.buildDirectory.dir('generated/events')
+        // 固定的歷史日線和 rules 共用一份
+        test.resources.srcDir '../rules/src/test/resources'
     }
     lint {
         abortOnError true

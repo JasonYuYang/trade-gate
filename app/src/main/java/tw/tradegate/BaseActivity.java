@@ -16,6 +16,7 @@ abstract class BaseActivity extends Activity {
     private static final Object[][] TABS = {
             {"判斷", MainActivity.class},
             {"幣種", CoinsActivity.class},
+            {"練習", PracticeActivity.class},
             {"帳本", LedgerActivity.class},
             {"說明", HelpActivity.class},
     };
