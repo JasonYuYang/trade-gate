@@ -1,6 +1,6 @@
 # 固定金鑰簽章
 
-只要做一次。做完後，每次 CI 產出的 `trade-gate-apk` 都用同一把金鑰，新版可以直接蓋過舊版。
+只要做一次。做完後，每次合併進 main，CI 產出的 `trade-gate-apk` 都用同一把金鑰，新版可以直接蓋過舊版。
 
 ## 1. 產生金鑰
 
@@ -34,16 +34,20 @@ base64 -i trade-gate.p12 | pbcopy
 
 ## 4. 放進 GitHub
 
-repo 的 Settings → Secrets and variables → Actions → New repository secret，新增兩個：
+不要放在一般的 Actions Secrets，那裡的金鑰連還沒審過的 PR 都讀得到。
+
+1. repo 的 Settings → Environments → New environment，名稱填 `release`。
+2. Deployment branches and tags 選 Selected branches and tags，只加 `main`。
+3. 在 Environment secrets 新增兩個：
 
 | Name | Secret |
 | --- | --- |
 | `SIGNING_KEYSTORE_BASE64` | 第 3 步剪貼簿裡的文字 |
 | `SIGNING_PASSWORD` | 第 1 步設的密碼 |
 
-## 5. 重跑並安裝
+## 5. 安裝
 
-到 Actions 把最近一次 `android` 重跑（Re-run all jobs），下載 `trade-gate-apk`。
+合併進 main 後，到 Actions 那次 `android` 的結果下載 `trade-gate-apk`。
 手機上如果已經有 debug 版：先匯出 JSON、移除舊版、安裝新版、再匯入。之後就不用再移除。
 
 執行結果的摘要會列出金鑰的 SHA-256 指紋，每次都應該一樣。
