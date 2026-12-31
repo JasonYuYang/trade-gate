@@ -179,7 +179,7 @@ final class JudgeText {
     static String longVerdict(Board.Row r) {
         LongTerm.Reading l = r.check.longTerm;
         if (l == null || l.target == null) return "資料不足";
-        if (r.longAdvice == null) return Words.longTerm(r);
+        if (r.longAdvice == null) return "規則目標是總資金的 " + Words.percent(l.target);
         switch (r.longAdvice) {
             case SELL_ALL: return "賣出";
             case ADJUST: return r.longShare < l.target ? "低於目標，可調整" : "高於目標，可調整";
@@ -196,10 +196,10 @@ final class JudgeText {
         }
         StringBuilder lines = new StringBuilder();
         for (int i = 0; i < l.on.length; i++) {
-            lines.append(i == 0 ? "" : "、").append(RuleConfig.LONG_LINES[i]).append(" 日").append(l.on[i] ? "開" : "關");
+            lines.append(i == 0 ? "" : "、").append(RuleConfig.LONG_LINES[i]).append(" 日").append(l.on[i] ? "持有" : "空手");
         }
-        out.add("四條線：" + lines);
-        out.add(Words.longTerm(r) + (equity == null ? "" : "，約 " + Words.usdt(l.target * equity) + " USDT"));
+        out.add("用 4 種天數的突破各看一次，" + l.onCount + " 種說持有：" + lines);
+        out.add("所以目標是總資金的 " + Words.percent(l.target) + (equity == null ? "" : "，約 " + Words.usdt(l.target * equity) + " USDT"));
         if (equity == null) out.add("還沒填總資金，不能和實際占比比較");
         else if (r.longShare == null) out.add("現貨價格未取得，不能和實際占比比較");
         else {

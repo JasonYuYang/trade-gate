@@ -49,6 +49,8 @@ final class Face {
     /** 不拆開的一小段，例如「可開」加「多」。 */
     static final class Piece {
         final List<Seg> segs;
+        /** 前面要放哪個幣的圖示；沒有是 null。 */
+        String icon;
         /** 第一欄要對齊時的最小寬度。 */
         float min;
 
@@ -57,13 +59,13 @@ final class Face {
         }
 
         float width(Measure m, float k) {
-            float w = 0;
+            float w = icon == null ? 0 : icon(m, k) + ICON_GAP;
             for (Seg s : segs) w += m.width(s.text, m.dp(s.sp) * k, s.bold);
             return w;
         }
 
         float height(Measure m, float k, float room) {
-            float h = 0;
+            float h = icon == null ? 0 : icon(m, k);
             for (Seg s : segs) h = Math.max(h, m.height(s.text, m.dp(s.sp) * k, s.bold, room));
             return h;
         }
@@ -81,7 +83,7 @@ final class Face {
         float width, height;
     }
 
-    static final float GAP = 8, PAD_V = 8, SIDE = 16, BUTTON = 48;
+    static final float ICON_GAP = 6, GAP = 8, PAD_V = 8, SIDE = 16, BUTTON = 48;
     private static final float TITLE = 16, STATUS = 12, COUNTS = 13, COIN = 15, VERDICT = 14, REASON = 13, FOOT = 12;
 
     private Face() {}
@@ -132,6 +134,17 @@ final class Face {
         return new Piece(new Seg(text, tone, bold, sp));
     }
 
+    /** 圖示和代號的字差不多高。 */
+    static float icon(Measure m, float k) {
+        return m.dp(COIN) * k * 1.2f;
+    }
+
+    private static Piece coin(Board.Row r) {
+        Piece p = one(Words.base(r.symbol()), Tone.INK, true, COIN);
+        p.icon = Words.base(r.symbol());
+        return p;
+    }
+
     // ---- 文字 ----
 
     /** 可開是藍色，只有「多」「空」一個字用紅綠。 */
@@ -172,7 +185,7 @@ final class Face {
     /** 中尺寸的一個幣：有持倉就先說止損，否則說結論和最重要的一條理由。 */
     static List<Piece> brief(Board.Row r) {
         List<Piece> out = new ArrayList<>();
-        out.add(one(Words.base(r.symbol()), Tone.INK, true, COIN));
+        out.add(coin(r));
         if (r.held()) {
             out.add(stop(urgent(r).get(0), r, r.stops.size() > 1));
             if (r.stops.size() > 1) out.add(one("另 " + (r.stops.size() - 1) + " 筆持倉", Tone.SUB, false, REASON));
@@ -189,7 +202,7 @@ final class Face {
     /** 位置不夠放整句時：只留要做什麼。@param rest 要不要說這個幣還有幾筆持倉 */
     static List<Piece> tight(Board.Row r, boolean rest) {
         List<Piece> out = new ArrayList<>();
-        out.add(one(Words.base(r.symbol()), Tone.INK, true, COIN));
+        out.add(coin(r));
         if (!r.held()) {
             out.add(verdict(r.main()));
             if (!r.check.tested) out.add(untested());
@@ -216,7 +229,7 @@ final class Face {
         List<List<Piece>> out = new ArrayList<>();
         boolean major = r.shortTerm.signal.kind != CoinCheck.Kind.NOT_APPLICABLE;
         List<Piece> first = new ArrayList<>();
-        first.add(one(Words.base(r.symbol()), Tone.INK, true, COIN));
+        first.add(coin(r));
         out.add(first);
         if (r.held()) {
             for (StopAdvice s : urgent(r)) {
@@ -368,7 +381,7 @@ final class Face {
 
     /** 第一欄對齊；太長的代號不拖著別人一起變寬。 */
     private static void align(List<List<Piece>> blocks, float k, Measure m) {
-        float limit = m.dp(COIN) * k * 4, col = 0;
+        float limit = m.dp(COIN) * k * 4 + icon(m, k) + ICON_GAP, col = 0;
         for (List<Piece> b : blocks) {
             float w = b.get(0).width(m, k);
             if (b.size() > 1 && w <= limit) col = Math.max(col, w);

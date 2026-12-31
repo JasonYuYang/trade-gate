@@ -1,17 +1,23 @@
 package tw.tradegate;
 
+import android.annotation.SuppressLint;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.ScrollView;
 
 import java.util.function.IntConsumer;
 
-/** 按住把手拖曳一列。放開時才回報新的位置；拖到上下邊緣會自動捲動。 */
+/** 拖曳一列：按住整列一下再拖，或直接拖把手。放開時才回報新的位置；拖到上下邊緣會自動捲動。 */
 final class Reorder implements View.OnTouchListener {
     private final ScrollView scroll;
     private final ViewGroup list;
     private final View row;
+    /** 整列要先按住一下，才不會和捲動搞混；把手一碰就能拖。 */
+    private final boolean hold;
+    private final Runnable begin = this::begin;
     private final Runnable start;
     /** 新的位置；取消或沒動是原本的位置。 */
     private final IntConsumer end;
@@ -19,10 +25,11 @@ final class Reorder implements View.OnTouchListener {
     private float startY, y;
     private boolean dragging;
 
-    Reorder(ScrollView scroll, ViewGroup list, View row, Runnable start, IntConsumer end) {
+    Reorder(ScrollView scroll, ViewGroup list, View row, boolean hold, Runnable start, IntConsumer end) {
         this.scroll = scroll;
         this.list = list;
         this.row = row;
+        this.hold = hold;
         this.start = start;
         this.end = end;
     }
@@ -41,34 +48,47 @@ final class Reorder implements View.OnTouchListener {
         return n;
     }
 
+    @SuppressLint("ClickableViewAccessibility") // 這裡沒有點擊動作；報讀時用上移、下移
     @Override
     public boolean onTouch(View v, MotionEvent e) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                dragging = true;
-                from = to = list.indexOfChild(row);
                 startY = y = e.getRawY();
-                startScroll = scroll.getScrollY();
-                v.getParent().requestDisallowInterceptTouchEvent(true);
-                row.setElevation(Ui.dp(v.getContext(), 6));
-                row.setAlpha(0.9f);
-                start.run();
-                row.postOnAnimation(this::edge);
+                if (hold) v.postDelayed(begin, ViewConfiguration.getLongPressTimeout());
+                else begin();
                 return true;
             case MotionEvent.ACTION_MOVE:
                 y = e.getRawY();
-                move();
+                if (dragging) move();
+                else if (Math.abs(y - startY) > ViewConfiguration.get(v.getContext()).getScaledTouchSlop()) {
+                    v.removeCallbacks(begin); // 是要捲動，不是要拖
+                }
                 return true;
             case MotionEvent.ACTION_UP:
-                finish(to);
-                v.performClick();
+                v.removeCallbacks(begin);
+                if (dragging) finish(to);
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                finish(from);
+                v.removeCallbacks(begin);
+                if (dragging) finish(from);
                 return true;
             default:
                 return true;
         }
+    }
+
+    private void begin() {
+        from = to = list.indexOfChild(row);
+        if (from < 0) return; // 等的時候清單重畫了
+        dragging = true;
+        startY = y;
+        startScroll = scroll.getScrollY();
+        row.getParent().requestDisallowInterceptTouchEvent(true);
+        row.setElevation(Ui.dp(row.getContext(), 6));
+        row.setAlpha(0.9f);
+        if (hold) row.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        start.run();
+        row.postOnAnimation(this::edge);
     }
 
     private void move() {

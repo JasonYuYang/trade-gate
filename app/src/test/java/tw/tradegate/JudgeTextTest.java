@@ -3,6 +3,7 @@ package tw.tradegate;
 import static org.junit.Assert.*;
 
 import org.junit.Test;
+import tw.tradegate.core.board.Words;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 
@@ -143,6 +144,18 @@ public class JudgeTextTest {
         assertTrue(JudgeText.longReasons(m.row("BTCUSDT"), null).toString().contains("還沒填總資金"));
         m.app.settings.setEquity(10_000.0);
         assertEquals("低於目標，可調整", JudgeText.longVerdict(m.row("BTCUSDT")));
-        assertTrue(JudgeText.longReasons(m.row("BTCUSDT"), 10_000.0).get(0).contains("20 日開"));
+        assertTrue(JudgeText.longReasons(m.row("BTCUSDT"), 10_000.0).get(0).contains("20 日持有"));
+    }
+
+    @Test public void plainWordsMatchTheRules() {
+        m.trend.put("SOLUSDT", 1);
+        m.refresh();
+        Board b = m.app.board();
+        assertEquals("有 1 個幣可以開單", Words.today(b));
+        assertEquals("目前沒有持倉", Words.openRiskFull(b));
+        assertEquals("山寨幣不做空，不能說在等跌破", List.of("價格在 200 日均線之下，不做多"),
+                Words.explain(m.row("BNBUSDT"), m.row("BNBUSDT").mid));
+        assertTrue(Words.explain(m.row("BTCUSDT"), m.row("BTCUSDT").mid).get(0).endsWith("也不做空"));
+        assertTrue(Words.explain(m.row("BTCUSDT"), m.row("BTCUSDT").shortTerm).get(0).contains("只能做空"));
     }
 }

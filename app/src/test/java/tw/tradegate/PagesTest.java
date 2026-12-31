@@ -201,9 +201,11 @@ public class PagesTest {
             assertEquals("PEPEUSDT", m.app.watchlist().symbols().get(8));
             assertTrue(all(c.get()), all(c.get()).contains("排在第 9"));
 
-            tap(c.get(), "上移 ETH");
+            act(c.get(), "ETH", R.id.move_up);
             assertEquals("ETHUSDT", m.app.watchlist().symbols().get(0));
-            assertFalse(find(c.get(), "上移 ETH").isEnabled());
+            assertFalse("已經最上面，不能再上移", actions(card(c.get(), "ETH")).contains(R.id.move_up));
+            act(c.get(), "ETH", R.id.move_down);
+            act(c.get(), "ETH", R.id.move_up);
 
             tap(c.get(), "刪除 SOL");
             assertFalse(m.app.watchlist().symbols().contains("SOLUSDT"));
@@ -219,8 +221,9 @@ public class PagesTest {
         try (ActivityController<CoinsActivity> c = Robolectric.buildActivity(CoinsActivity.class).setup()) {
             settle();
             CoinsActivity a = c.get();
-            View grip = find(a, "拖曳 BTC 調整順序，也可以用上移、下移");
-            View row = (View) grip.getParent().getParent().getParent();
+            ViewGroup card = card(a, "BTC");
+            View grip = card.getChildAt(card.getChildCount() - 1);
+            View row = (View) card.getParent();
             assertTrue("要有排版才算數", row.getHeight() > 0);
             float to = row.getHeight() * 2.2f;
             touch(grip, android.view.MotionEvent.ACTION_DOWN, 0);
@@ -228,13 +231,69 @@ public class PagesTest {
             // 拖到一半有新資料：不能重畫把手裡那列弄丟
             Updates.redraw(a);
             Shadows.shadowOf(Looper.getMainLooper()).runOneTask();
-            assertSame(row, grip.getParent().getParent().getParent());
+            assertSame(row, card.getParent());
             assertNotNull(row.getParent());
             touch(grip, android.view.MotionEvent.ACTION_UP, to);
             settle();
             assertEquals(List.of("ETHUSDT", "SOLUSDT", "BTCUSDT"), m.app.watchlist().symbols().subList(0, 3));
-            assertTrue(all(a), all(a).contains("3　BTC"));
+            assertTrue(card(a, "BTC").getContentDescription().toString().startsWith("BTC，排第 3"));
         }
+    }
+
+    @Test public void holdingARowReordersButSwipingDoesNot() {
+        m.refresh();
+        try (ActivityController<CoinsActivity> c = Robolectric.buildActivity(CoinsActivity.class).setup()) {
+            settle();
+            CoinsActivity a = c.get();
+            List<String> before = m.app.watchlist().symbols();
+            View card = card(a, "BTC");
+            float to = ((View) card.getParent()).getHeight() * 2.2f;
+            // 一碰就滑：是要捲動
+            touch(card, android.view.MotionEvent.ACTION_DOWN, 0);
+            touch(card, android.view.MotionEvent.ACTION_MOVE, to);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            touch(card, android.view.MotionEvent.ACTION_UP, to);
+            settle();
+            assertEquals(before, m.app.watchlist().symbols());
+            // 按住再拖
+            card = card(a, "BTC");
+            touch(card, android.view.MotionEvent.ACTION_DOWN, 0);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            touch(card, android.view.MotionEvent.ACTION_MOVE, to);
+            touch(card, android.view.MotionEvent.ACTION_UP, to);
+            settle();
+            assertEquals(List.of("ETHUSDT", "SOLUSDT", "BTCUSDT"), m.app.watchlist().symbols().subList(0, 3));
+        }
+    }
+
+    /** 幣種頁的那一列。 */
+    private static ViewGroup card(View v, String base) {
+        CharSequence d = v.getContentDescription();
+        if (v instanceof ViewGroup && d != null && d.toString().startsWith(base + "，排第")) return (ViewGroup) v;
+        if (v instanceof ViewGroup) {
+            for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) {
+                ViewGroup found = card(((ViewGroup) v).getChildAt(i), base);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static ViewGroup card(Activity a, String base) {
+        return card(a.getWindow().getDecorView(), base);
+    }
+
+    private static List<Integer> actions(View v) {
+        List<Integer> out = new ArrayList<>();
+        for (android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction x : v.createAccessibilityNodeInfo().getActionList()) out.add(x.getId());
+        return out;
+    }
+
+    private static void act(Activity a, String base, int action) {
+        View v = card(a, base);
+        assertTrue(actions(v).contains(action));
+        assertTrue(v.performAccessibilityAction(action, null));
+        settle();
     }
 
     private static void touch(View v, int action, float dy) {

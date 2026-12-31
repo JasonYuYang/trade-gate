@@ -91,6 +91,8 @@ public class JudgeActivity extends BaseActivity {
     private Field equity, risk, reward;
     /** 程式正在填欄位，不是使用者在打字。 */
     private boolean filling, filled, waiting, changed;
+    /** 計算用的數字平常收起來。 */
+    private boolean opened;
 
     static Intent intent(Context c, String symbol) {
         return new Intent(c, JudgeActivity.class).putExtra(MainActivity.EXTRA_SYMBOL, symbol);
@@ -106,6 +108,7 @@ public class JudgeActivity extends BaseActivity {
         String s = getIntent().getStringExtra(MainActivity.EXTRA_SYMBOL);
         symbol = s == null ? "" : s;
         restored = state;
+        opened = state != null && state.getBoolean("opened");
         super.onCreate(state);
     }
 
@@ -150,6 +153,7 @@ public class JudgeActivity extends BaseActivity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        out.putBoolean("opened", opened);
         if (!filled) return;
         out.putString("equity", equity.edit.getText().toString());
         out.putString("risk", risk.edit.getText().toString());
@@ -269,15 +273,26 @@ public class JudgeActivity extends BaseActivity {
         }
         for (Plan p : List.of(row.mid, row.shortTerm)) {
             if (JudgeText.shown(symbol, p.strategy)) {
-                verdict(Words.strategy(p.strategy) + "：" + Words.verdict(p), p.canOpen(), Words.reasons(row, p));
+                verdict(Words.strategy(p.strategy) + "：" + Words.verdict(p), p.canOpen(), Words.explain(row, p));
             }
         }
         if (JudgeText.shown(symbol, Strategy.LONG_TERM)) {
             verdict("長期：" + JudgeText.longVerdict(row), false, JudgeText.longReasons(row, m.equity));
         }
         orders(m, row, zone);
+        details(row, m, zone);
+    }
+
+    private void details(Board.Row row, Model m, ZoneId zone) {
+        details.removeAllViews();
+        TextView toggle = Ui.button(this, opened ? "收起計算用的數字 ▲" : "看計算用的數字和資料時間 ▼", false, () -> {
+            opened = !opened;
+            details(row, m, zone);
+        });
+        details.addView(toggle, Ui.gap(this, 10));
+        if (!opened) return;
         LinearLayout c = Ui.card(this);
-        c.addView(Ui.heading(this, "指標（自動帶入）"));
+        c.addView(Ui.heading(this, "計算用的數字"));
         lines(c, JudgeText.indicators(row, m.board.now));
         if (row.mid.signal.kind != CoinCheck.Kind.SIGNAL) c.addView(Ui.note(this, "中期沒有訊號時，止損和距離不能拿來下單。"), Ui.gap(this, 4));
         details.addView(c, Ui.gap(this, 10));
@@ -303,6 +318,12 @@ public class JudgeActivity extends BaseActivity {
         if (!valid()) {
             LinearLayout c = Ui.card(this);
             c.addView(Ui.warn(this, "欄位有錯，先不算下單數字。上面的結論用的是上次存的數字。"));
+            orders.addView(c, Ui.gap(this, 10));
+            return;
+        }
+        if (row.mid.signal.kind != CoinCheck.Kind.SIGNAL && row.shortTerm.signal.kind != CoinCheck.Kind.SIGNAL) {
+            LinearLayout c = Ui.card(this);
+            c.addView(Ui.body(this, "現在沒有可以做的訊號，所以沒有下單數字。"));
             orders.addView(c, Ui.gap(this, 10));
             return;
         }

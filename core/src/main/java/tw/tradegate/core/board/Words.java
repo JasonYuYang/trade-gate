@@ -191,7 +191,47 @@ public final class Words {
         if (r.check.midReading == null) return "沒有訊號";
         boolean above = r.check.midReading.close > r.check.midReading.sma200;
         String side = above ? "在 200 日均線上" : "在 200 日均線下";
-        return side + (above ? "，還沒突破高點" : "，還沒跌破低點");
+        if (above) return side + "，還沒突破高點";
+        return side + (Market.isMajor(r.symbol()) ? "，還沒跌破低點" : "，不做多"); // 其他幣本來就不做空
+    }
+
+    /** App 裡用的完整說法；小工具放不下，用 reasons()。 */
+    public static List<String> explain(Board.Row r, Plan p) {
+        if (p.signal.kind != CoinCheck.Kind.NO_SIGNAL || r.check.midReading == null) return reasons(r, p);
+        boolean above = r.check.midReading.close > r.check.midReading.sma200;
+        if (p.strategy == Strategy.SHORT) {
+            return List.of(above ? "日線在 200 日均線之上，只能做多；4 小時還沒突破前 55 根高點"
+                    : "日線在 200 日均線之下，只能做空；4 小時還沒跌破前 55 根低點");
+        }
+        if (above) return List.of("價格在 200 日均線之上，但還沒突破 20 日高點");
+        return List.of(Market.isMajor(r.symbol()) ? "價格在 200 日均線之下，不做多；還沒跌破 20 日低點，也不做空"
+                : "價格在 200 日均線之下，不做多");
+    }
+
+    /** 今天的一句話結論。 */
+    public static String today(Board b) {
+        int stops = 0, open = 0, known = 0;
+        for (Board.Row r : b.rows) {
+            for (StopAdvice s : r.stops) {
+                if (s.action != StopAdvice.Action.KEEP && s.action != StopAdvice.Action.NONE) stops++;
+            }
+            if (r.main().canOpen()) open++;
+            if (r.main().verdict != Plan.Verdict.UNKNOWN && r.main().verdict != Plan.Verdict.NO_DATA) known++;
+        }
+        String news = open > 0 ? "有 " + open + " 個幣可以開單" : known == 0 ? "現在還不能判斷"
+                : known < b.rows.size() ? "沒有可以開的單，有些幣還不能判斷" : "今天沒有可以開的單";
+        return stops > 0 ? "先處理 " + stops + " 筆止損。" + news : news;
+    }
+
+    public static String openRiskFull(Board b) {
+        if (!b.ledgerReadable) return openRisk(b);
+        if (b.holdingCount == 0) return "目前沒有持倉";
+        return "持倉用掉的風險額度 " + percent(b.openRisk) + "，上限 " + percent(RuleConfig.TOTAL_RISK_CAP);
+    }
+
+    public static String nextEventFull(Board b, ZoneId zone) {
+        if (b.eventWithin24h == null || b.nextEvent == null) return nextEvent(b, zone);
+        return date(b.nextEvent.at, zone) + " 公布美國" + event(b.nextEvent.type) + "，前 24 小時內開單風險減半";
     }
 
     private static String noData(Board.Row r, Plan p) {

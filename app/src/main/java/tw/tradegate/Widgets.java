@@ -201,10 +201,22 @@ final class Widgets {
             Face.Piece p = l.pieces.get(i);
             // 只有後面還有東西時才需要對齊
             float extra = i + 1 < l.pieces.size() ? Math.max(0, p.min - p.width(m, k)) + Face.GAP : 0;
+            if (p.icon != null) v.addView(R.id.line, icon(c, p.icon, Face.icon(m, k)));
             for (int j = 0; j < p.segs.size(); j++) {
                 v.addView(R.id.line, text(c, p.segs.get(j), k, 0, j + 1 < p.segs.size() ? 0 : extra, m));
             }
         }
+        return v;
+    }
+
+    /** 用 App 內建的圖，只傳編號：幣多的時候，傳整張圖會超過系統一次能送的大小。 */
+    private static RemoteViews icon(Context c, String base, float size) {
+        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.t_icon);
+        v.setImageViewResource(R.id.t, CoinIcon.id(c, base));
+        int s = px(c, size), gap = px(c, Face.ICON_GAP);
+        v.setInt(R.id.t, "setMaxHeight", s);
+        v.setInt(R.id.t, "setMaxWidth", s + gap);
+        v.setViewPadding(R.id.t, 0, 0, gap, 0);
         return v;
     }
 

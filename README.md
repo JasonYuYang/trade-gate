@@ -32,6 +32,7 @@ Android 主畫面小工具。每天台北 08:00 日線收盤後，顯示觀察�
 - `core/`：抓資料、觀察清單、帳本、練習的邏輯。純 Java，用假的網路、儲存和時鐘測。
 - `app/`：Android App 與小工具。
 - `tools/calendar/`：產生 `events.json`（FOMC、CPI、非農）。官方改日程時要改這裡再重跑。
+- `tools/icons/`：產生幣種圖示（來源 cryptocurrency-icons，CC0）。
 - `tools/device/`：開模擬器、把小工具放上去截圖。
 - `tools/reference/`：中期規則的第二份計算（Python，和 Java 分開寫），以及抓固定歷史資料的腳本。
 
