@@ -21,10 +21,9 @@
     <string name="sample_long">多</string>
     <string name="sample_sol_why">突破 20 日高點</string>
     <string name="sample_no">不開</string>
-    <string name="sample_bnb_why">在 200 日均線上，還沒突破高點</string>
-    <string name="sample_short_term">短期</string>
-    <string name="sample_short_why">這個幣已有持倉</string>
-    <string name="sample_long_term">長期</string>
-    <string name="sample_long_why">目標 12.5%（2/4 條線）</string>
+    <string name="sample_bnb_why">還沒突破 20 日高點</string>
     <string name="sample_foot" formatted="false">持倉風險 0.5%／2%・下個數據 1/8 非農</string>
+    <string name="sample_today">有 1 個幣可以開單</string>
+    <string name="sample_act">要處理</string>
+    <string name="sample_open_long">可開多</string>
 </resources>

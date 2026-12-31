@@ -119,7 +119,7 @@ final class Widgets {
         rv.setViewVisibility(R.id.list, list ? View.VISIBLE : View.GONE);
         rv.setViewVisibility(R.id.body, list ? View.GONE : View.VISIBLE);
         if (list) {
-            list(c, rv, id, s, w, m);
+            list(c, rv, id, s, w);
             return rv;
         }
         int pad = px(c, l.rowPad);
@@ -134,7 +134,11 @@ final class Widgets {
         return rv;
     }
 
-    private static void list(Context c, RemoteViews rv, int id, Face.Source s, float w, Face.Measure m) {
+    static boolean fresh(Face.Source s) {
+        return s.board != null && s.board.freshness == Board.Freshness.FRESH;
+    }
+
+    private static void list(Context c, RemoteViews rv, int id, Face.Source s, float w) {
         // 清單裡每一行共用一個，再由各行補上是哪個幣；系統要補資料，所以只能是可變的。目標是寫死的
         rv.setPendingIntentTemplate(R.id.list, PendingIntent.getActivity(c, 1, main(c),
                 PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0)));
@@ -142,7 +146,7 @@ final class Widgets {
             RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder()
                     .setViewTypeCount(1).setHasStableIds(false);
             long i = 0;
-            for (Board.Row r : Face.list(s)) items.addItem(i++, item(c, r, w, m));
+            for (Board.Row r : Face.list(s)) items.addItem(i++, item(c, r, fresh(s)));
             rv.setRemoteAdapter(R.id.list, items.build());
         } else {
             // 寬度寫進 data，不同小工具、不同寬度才會各有一份
@@ -151,11 +155,32 @@ final class Widgets {
         }
     }
 
-    static RemoteViews item(Context c, Board.Row r, float w, Face.Measure m) {
-        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.item);
-        lines(c, v, R.id.lines, Face.item(r, w, m), 1, m);
+    static RemoteViews item(Context c, Board.Row r, boolean fresh) {
+        Tile t = Tile.of(r, fresh);
+        // 字放大時，結論和價格改放在代號下面，才不會把代號擠掉
+        boolean big = c.getResources().getConfiguration().fontScale >= 1.3f;
+        RemoteViews v = new RemoteViews(c.getPackageName(), big ? R.layout.tile_big : R.layout.tile);
+        v.setImageViewResource(R.id.icon, CoinIcon.id(c, t.base()));
+        v.setTextViewText(R.id.name, t.base());
+        v.setTextViewText(R.id.price, t.price());
+        v.setViewVisibility(R.id.price, t.price() == null ? View.GONE : View.VISIBLE);
+        pill(v, R.id.pill_open, t, Tile.Kind.OPEN);
+        pill(v, R.id.pill_act, t, Tile.Kind.ACT);
+        pill(v, R.id.pill_calm, t, Tile.Kind.CALM);
+        v.removeAllViews(R.id.lines);
+        for (Tile.Text x : t.lines()) {
+            RemoteViews line = new RemoteViews(c.getPackageName(), x.warn() ? R.layout.tile_warn : R.layout.tile_note);
+            line.setTextViewText(R.id.t, x.words());
+            v.addView(R.id.lines, line);
+        }
         v.setOnClickFillInIntent(R.id.item, new Intent().putExtra(MainActivity.EXTRA_SYMBOL, r.symbol()));
         return v;
+    }
+
+    /** 每種顏色各有一塊，只顯示一塊：顏色寫在版面裡，切換深淺色才會跟著變。 */
+    private static void pill(RemoteViews v, int id, Tile t, Tile.Kind kind) {
+        v.setViewVisibility(id, t.kind() == kind ? View.VISIBLE : View.GONE);
+        v.setTextViewText(id, t.pill());
     }
 
     /** 清單裡只有一句話的一行（讀取中、讀不到）。 */

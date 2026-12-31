@@ -174,12 +174,23 @@ final class Face {
         return out;
     }
 
+    private static boolean sell(StopAdvice s, Board.Row r) {
+        return s.action == StopAdvice.Action.NONE && r.longAdvice == LongTerm.Advice.SELL_ALL;
+    }
+
+    /** 今天不用動。 */
+    static boolean calm(StopAdvice s, Board.Row r) {
+        return !sell(s, r) && (s.action == StopAdvice.Action.KEEP || s.action == StopAdvice.Action.NONE);
+    }
+
+    static String stopWords(StopAdvice s, Board.Row r, boolean label) {
+        String text = sell(s, r) ? "長期目標 0%，要賣出" : Words.stop(s);
+        return label ? Words.strategy(s.holding.strategy) + "：" + text : text;
+    }
+
     private static Piece stop(StopAdvice s, Board.Row r, boolean label) {
-        boolean sell = s.action == StopAdvice.Action.NONE && r.longAdvice == LongTerm.Advice.SELL_ALL;
-        boolean calm = !sell && (s.action == StopAdvice.Action.KEEP || s.action == StopAdvice.Action.NONE);
-        String text = sell ? "長期目標 0%，要賣出" : Words.stop(s);
-        if (label) text = Words.strategy(s.holding.strategy) + "：" + text;
-        return one(text, calm ? Tone.INK : Tone.WARN, !calm, VERDICT);
+        boolean calm = calm(s, r);
+        return one(stopWords(s, r, label), calm ? Tone.INK : Tone.WARN, !calm, VERDICT);
     }
 
     /** 中尺寸的一個幣：有持倉就先說止損，否則說結論和最重要的一條理由。 */
@@ -224,46 +235,14 @@ final class Face {
         return one(Words.UNTESTED_SHORT, Tone.WARN, false, REASON);
     }
 
-    /** 大尺寸的一個幣：每一筆持倉、中期，BTC、ETH 再加短期和長期。 */
-    static List<List<Piece>> full(Board.Row r) {
-        List<List<Piece>> out = new ArrayList<>();
-        boolean major = r.shortTerm.signal.kind != CoinCheck.Kind.NOT_APPLICABLE;
-        List<Piece> first = new ArrayList<>();
-        first.add(coin(r));
-        out.add(first);
-        if (r.held()) {
-            for (StopAdvice s : urgent(r)) {
-                if (first.size() > 1) out.add(new ArrayList<>(List.of(stop(s, r, true))));
-                else first.add(stop(s, r, r.stops.size() > 1));
-            }
-            if (!r.check.tested) first.add(untested());
-            if (major) out.add(plan("中期", r, r.mid));
-        } else {
-            first.add(verdict(r.mid));
-            if (!r.check.tested) first.add(untested());
-            first.add(reason(Words.shortReason(r, r.mid), r.mid));
-        }
-        if (major) {
-            out.add(plan("短期", r, r.shortTerm));
-            String l = Words.longTerm(r);
-            boolean none = l == null || r.check.longTerm.target == null;
-            out.add(new ArrayList<>(List.of(label("長期"),
-                    one(none ? "資料不足" : l, none ? Tone.OLD : Tone.SUB, false, REASON))));
-        }
-        return out;
-    }
-
-    private static Piece label(String s) {
-        return one(s, Tone.SUB, false, REASON);
-    }
-
-    private static List<Piece> plan(String label, Board.Row r, Plan p) {
-        return new ArrayList<>(List.of(label(label), verdict(p), reason(Words.shortReason(r, p), p)));
-    }
-
     /** 前面寫是哪一天的判斷：背景工作被系統停掉時，昨天的畫面會一直留在桌面上，要看得出來。 */
     static String counts(Board b, ZoneId zone) {
         return Words.date(b.now, zone) + "・" + Words.counts(b);
+    }
+
+    /** 大尺寸下面就是整份清單，不用再數一次，直接說結論。 */
+    static String today(Board b, ZoneId zone) {
+        return Words.date(b.now, zone) + "・" + Words.today(b);
     }
 
     static String more(List<Board.Row> hidden) {
@@ -340,7 +319,7 @@ final class Face {
     }
 
     /** 標題、狀態、統計和最後一行。 */
-    private static Layout frame(Source s, float w, float k, boolean counts, boolean foot, Measure m) {
+    private static Layout frame(Source s, float w, float k, boolean counts, boolean foot, boolean large, Measure m) {
         Layout l = new Layout();
         l.k = k;
         float room = w - 2 * SIDE, headRoom = w - SIDE - BUTTON;
@@ -362,7 +341,7 @@ final class Face {
             return l;
         }
         if (counts) {
-            String text = counts(s.board, s.zone);
+            String text = large ? today(s.board, s.zone) : counts(s.board, s.zone);
             Tone t = s.board.freshness == Board.Freshness.FRESH ? Tone.INK : Tone.OLD;
             List<Line> beside = dots(text, t, COUNTS, headRoom, k, m);
             // 標題那塊至少有按鈕那麼高，放得下就寫在標題下面，不另外占一行
@@ -399,7 +378,7 @@ final class Face {
         if (s.message() != null) {
             Layout l = null;
             for (float k = 1; k > least - 0.001f; k -= 0.05f) {
-                l = frame(s, w, k, false, false, m);
+                l = frame(s, w, k, false, false, false, m);
                 if (l.total() <= h) break;
             }
             return l;
@@ -416,12 +395,12 @@ final class Face {
         for (int[] t : tries) {
             float min = t[3] == 2 ? least : floor;
             for (float k = 1; k > min - 0.001f; k -= 0.05f) {
-                Layout l = fill(frame(s, w, k, t[1] == 1, t[2] == 1, m), all, t[3], w, h, m);
+                Layout l = fill(frame(s, w, k, t[1] == 1, t[2] == 1, false, m), all, t[3], w, h, m);
                 if (l.rows.size() >= t[0]) return l;
             }
         }
         // 連一個幣都放不下（比最小尺寸還小）：還是放最急的那個
-        Layout l = frame(s, w, least, false, false, m);
+        Layout l = frame(s, w, least, false, false, false, m);
         put(l, all, 1, 2, w, m);
         l.rowPad = 0;
         l.more = List.of();
@@ -461,20 +440,11 @@ final class Face {
         Layout l = null;
         for (boolean foot : new boolean[] {true, false}) {
             for (float k = 1; k > floor - 0.001f; k -= 0.05f) {
-                l = frame(s, w, k, true, foot, m);
+                l = frame(s, w, k, true, foot, true, m);
                 if (l.total() <= (l.message.isEmpty() ? h / 2 : h)) return l;
             }
         }
         return l;
-    }
-
-    /** 大尺寸清單裡的一個幣。清單可以捲動，字不縮。 */
-    static List<Line> item(Board.Row r, float w, Measure m) {
-        List<List<Piece>> blocks = full(r);
-        align(blocks, 1, m);
-        List<Line> out = new ArrayList<>();
-        for (List<Piece> b : blocks) out.addAll(flow(b, w - 2 * SIDE, 1, m));
-        return out;
     }
 
     /** 大尺寸的順序和中尺寸一樣，要動手的在最上面，不用捲就看得到。 */

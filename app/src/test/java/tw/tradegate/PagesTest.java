@@ -258,7 +258,9 @@ public class PagesTest {
             // 按住再拖
             card = card(a, "BTC");
             touch(card, android.view.MotionEvent.ACTION_DOWN, 0);
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            // 拖曳中每一格都會排下一格，不能跑到沒事為止
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1));
+            Shadows.shadowOf(Looper.getMainLooper()).runOneTask();
             touch(card, android.view.MotionEvent.ACTION_MOVE, to);
             touch(card, android.view.MotionEvent.ACTION_UP, to);
             settle();

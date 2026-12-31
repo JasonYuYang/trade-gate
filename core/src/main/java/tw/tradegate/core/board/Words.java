@@ -190,9 +190,9 @@ public final class Words {
     private static String noSignal(Board.Row r, boolean mid) {
         if (r.check.midReading == null) return "沒有訊號";
         boolean above = r.check.midReading.close > r.check.midReading.sma200;
-        String side = above ? "在 200 日均線上" : "在 200 日均線下";
-        if (above) return side + "，還沒突破高點";
-        return side + (Market.isMajor(r.symbol()) ? "，還沒跌破低點" : "，不做多"); // 其他幣本來就不做空
+        if (!mid) return above ? "4 小時還沒突破高點" : "4 小時還沒跌破低點";
+        if (above) return "還沒突破 20 日高點";
+        return Market.isMajor(r.symbol()) ? "低於 200 日均線，還沒破低點" : "低於 200 日均線，不做多"; // 其他幣本來就不做空
     }
 
     /** App 裡用的完整說法；小工具放不下，用 reasons()。 */
