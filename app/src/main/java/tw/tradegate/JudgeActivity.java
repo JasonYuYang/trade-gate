@@ -313,7 +313,7 @@ public class JudgeActivity extends BaseActivity {
             LinearLayout c = Ui.card(this);
             c.addView(Ui.heading(this, "持倉"));
             for (StopAdvice s : row.stops) {
-                c.addView(Ui.warn(this, Words.strategy(s.holding.strategy) + "：" + Words.stop(s)), Ui.gap(this, 4));
+                c.addView(Ui.warn(this, Face.stopWords(s, row, true)), Ui.gap(this, 4));
             }
             verdicts.addView(c, Ui.gap(this, 10));
         }

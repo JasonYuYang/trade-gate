@@ -147,6 +147,29 @@ public class JudgeTextTest {
         assertTrue(JudgeText.longReasons(m.row("BTCUSDT"), 10_000.0).get(0).contains("20 日持有"));
     }
 
+    /** 首頁那句只看中期和短期；長期可以買或要賣時，不能只看到「沒有可以開的單」。 */
+    @Test public void homeAlsoSaysWhatLongTermNeeds() {
+        m.trend.put("BTCUSDT", 1);
+        m.trend.put("ETHUSDT", -1);
+        m.refresh();
+        assertNull("沒填總資金，不能說可以買", Words.longTermToday(m.app.board()));
+        m.app.settings.setEquity(10_000.0);
+        assertEquals("長期（現貨）：BTC 低於目標，可以買", Words.longTermToday(m.app.board()));
+        m.now += 2 * 86_400_000L;
+        assertNull("資料不是今天的，不能說可以買", Words.longTermToday(m.app.board()));
+    }
+
+    @Test public void longTermSaysWhenToSell() {
+        m.trend.put("BTCUSDT", 1);
+        m.trend.put("ETHUSDT", -1);
+        m.refresh();
+        tw.tradegate.rules.LongTerm.Reading l = m.row("BTCUSDT").check.longTerm;
+        String all = JudgeText.longReasons(m.row("BTCUSDT"), 10_000.0).toString();
+        assertTrue(all, all.contains("下一根日線收盤低於 " + Words.price(l.sellBelow) + " 就全部賣出"));
+        assertTrue(all, all.contains("低於 " + Words.price(l.reduceBelow) + " 先減少"));
+        assertFalse(JudgeText.longReasons(m.row("ETHUSDT"), 10_000.0).toString().contains("就全部賣出"));
+    }
+
     @Test public void plainWordsMatchTheRules() {
         m.trend.put("SOLUSDT", 1);
         m.refresh();

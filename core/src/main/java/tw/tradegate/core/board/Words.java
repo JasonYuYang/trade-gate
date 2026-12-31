@@ -7,6 +7,7 @@ import tw.tradegate.core.data.Part;
 import tw.tradegate.rules.Allocator;
 import tw.tradegate.rules.CoinCheck;
 import tw.tradegate.rules.Direction;
+import tw.tradegate.rules.DrawdownLines;
 import tw.tradegate.rules.Gate;
 import tw.tradegate.rules.Limits;
 import tw.tradegate.rules.LongTerm;
@@ -306,11 +307,36 @@ public final class Words {
         }
     }
 
+    /**
+     * 首頁結論下面那行：今天那句只看中期和短期，長期要另外說。沒有要做的是 null。
+     * 到停手線、資料不是今天的，都不說可以買。
+     */
+    public static String longTermToday(Board b) {
+        List<String> sell = new ArrayList<>(), buy = new ArrayList<>();
+        for (Board.Row r : b.rows) {
+            if (r.longAdvice == LongTerm.Advice.SELL_ALL) sell.add(base(r.symbol()));
+            else if (r.longAdvice == LongTerm.Advice.ADJUST && r.longShare < r.check.longTerm.target
+                    && r.block == CoinData.Block.NONE && b.longLevel != DrawdownLines.Level.STOP) buy.add(base(r.symbol()));
+        }
+        if (sell.isEmpty() && buy.isEmpty()) return null;
+        return "長期（現貨）：" + (sell.isEmpty() ? "" : String.join("、", sell) + " 要賣出")
+                + (sell.isEmpty() || buy.isEmpty() ? "" : "；")
+                + (buy.isEmpty() ? "" : String.join("、", buy) + " 低於目標，可以買");
+    }
+
+    /** 長期什麼時候賣；沒有開著的線是 null。 */
+    public static String longTermSell(LongTerm.Reading l) {
+        if (l == null || l.sellBelow == null) return null;
+        return "下一根日線收盤低於 " + price(l.sellBelow) + " 就全部賣出"
+                + (l.reduceBelow > l.sellBelow ? "；低於 " + price(l.reduceBelow) + " 先減少" : "") + "。這個價格每天會變";
+    }
+
     /** 持倉今天要做的事；不用動也要說。 */
     public static String stop(StopAdvice s) {
         switch (s.action) {
             case MOVE: return "今天把止損移到 " + price(s.to);
-            case EXIT_NOW: return "已越過止損 " + price(s.to) + "，直接出場";
+            case EXIT_NOW: return (s.holding.strategy == Strategy.SHORT ? "4 小時" : "日線") + "收盤 " + price(s.close)
+                    + " 已越過新止損 " + price(s.to) + "，直接出場";
             case MAYBE_HIT: return "價格碰過止損 " + price(s.to) + "，請確認是否已出場";
             case NO_DATA: return "資料不足，算不出今天的止損";
             case KEEP: return "止損不用動：" + price(s.to);

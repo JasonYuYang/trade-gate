@@ -136,13 +136,16 @@ public final class Board {
     public final boolean ledgerReadable;
     /** 持倉筆數（含長期）。 */
     public final int holdingCount;
+    /** 長期的停手線；到了就不能再叫人買。 */
+    public final DrawdownLines.Level longLevel;
     public final Calendar.Event nextEvent;
     /** null 表示行事曆未取得。 */
     public final Boolean eventWithin24h;
 
     private Board(long now, List<Row> rows, Freshness freshness, boolean lastRunFailed, long dataAt,
-                  double openRisk, boolean ledgerReadable, int holdingCount, Calendar.Event nextEvent,
-                  Boolean eventWithin24h) {
+                  double openRisk, boolean ledgerReadable, int holdingCount, DrawdownLines.Level longLevel,
+                  Calendar.Event nextEvent, Boolean eventWithin24h) {
+        this.longLevel = longLevel;
         this.now = now;
         this.rows = rows;
         this.freshness = freshness;
@@ -262,7 +265,7 @@ public final class Board {
                 && snap.lastRun.outcome != Refresher.Outcome.DONE;
         Freshness f = !any ? Freshness.EMPTY : stale || failed ? Freshness.STALE : Freshness.FRESH;
         return new Board(snap.now, Collections.unmodifiableList(rows), f, failed, oldest, book.account.openRisk,
-                book.readable, book.holdings.size(), snap.nextEvent, snap.eventWithin24h);
+                book.readable, book.holdings.size(), book.longTerm, snap.nextEvent, snap.eventWithin24h);
     }
 
     private static Draft draft(Strategy st, CoinCheck.Signal s, double signalClose, CoinData c, Settings set,

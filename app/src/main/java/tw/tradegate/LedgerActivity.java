@@ -44,6 +44,8 @@ public class LedgerActivity extends BaseActivity {
         final List<Trade> open = new ArrayList<>(), closed = new ArrayList<>();
         final Map<String, StopAdvice> advice = new HashMap<>();
         final Map<String, Long> due = new HashMap<>();
+        /** 長期的單：今天的狀態，和什麼時候賣。 */
+        final Map<String, String> words = new HashMap<>(), sell = new HashMap<>();
         final List<Stats> stats = new ArrayList<>();
     }
 
@@ -87,6 +89,10 @@ public class LedgerActivity extends BaseActivity {
             for (Board.Row r : board.rows) {
                 for (StopAdvice a : r.stops) {
                     p.advice.put(a.holding.id, a);
+                    if (a.action == StopAdvice.Action.NONE) {
+                        p.words.put(a.holding.id, Face.stopWords(a, r, false));
+                        if (Face.calm(a, r)) p.sell.put(a.holding.id, Words.longTermSell(r.check.longTerm));
+                    }
                     p.due.put(a.holding.id, StopDuty.dueAt(r, a));
                 }
             }
@@ -186,7 +192,8 @@ public class LedgerActivity extends BaseActivity {
         } else if (urgent(a) || a.action == StopAdvice.Action.NO_DATA) {
             c.addView(Ui.warn(this, Words.stop(a)), Ui.gap(this, 4));
         } else {
-            c.addView(Ui.body(this, Words.stop(a)), Ui.gap(this, 4));
+            c.addView(Ui.body(this, p.words.getOrDefault(t.id, Words.stop(a))), Ui.gap(this, 4));
+            if (p.sell.get(t.id) != null) c.addView(Ui.note(this, p.sell.get(t.id)), Ui.gap(this, 2));
         }
         if (p.due.get(t.id) != null) {
             c.addView(Ui.note(this, LedgerWords.when(p.due.get(t.id), p.now, zone) + " 前沒移，會記成違規。"), Ui.gap(this, 2));

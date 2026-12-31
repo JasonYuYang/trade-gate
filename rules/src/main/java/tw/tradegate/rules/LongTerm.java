@@ -16,8 +16,14 @@ public final class LongTerm {
         public final Double vol90;
         /** 目標占比；波動算不出來時是 null。 */
         public final Double target;
+        /** 下一根日線收盤低於這個價，第一條線會關（目標變小）；沒有開著的線是 null。 */
+        public final Double reduceBelow;
+        /** 下一根日線收盤低於這個價，開著的線會全部關（目標變 0，要賣光）；沒有開著的線是 null。 */
+        public final Double sellBelow;
 
-        Reading(boolean[] on, Double vol90) {
+        Reading(boolean[] on, Double vol90, Double reduceBelow, Double sellBelow) {
+            this.reduceBelow = reduceBelow;
+            this.sellBelow = sellBelow;
             this.on = on;
             int n = 0;
             for (boolean b : on) if (b) n++;
@@ -50,7 +56,15 @@ public final class LongTerm {
         int end = daily.size() - 1;
         Double vol = Indicators.has(end, RuleConfig.LONG_VOL_DAYS + 1)
                 ? Indicators.annualVol(daily, end, RuleConfig.LONG_VOL_DAYS) : null;
-        return new Reading(on, vol);
+        // 開著的線一定看過前 N 日，所以前 N/2 日也夠；下一根收盤時，視窗包含今天這根
+        Double first = null, last = null;
+        for (int k = 0; k < lines.length; k++) {
+            if (!on[k]) continue;
+            double low = Indicators.lowestClose(daily, end, lines[k] / 2);
+            first = first == null ? low : Math.max(first, low);
+            last = last == null ? low : Math.min(last, low);
+        }
+        return new Reading(on, vol, first, last);
     }
 
     /** 每幣目標占比 ＝ 50% × 開啟數 ÷ 4 × min(1, 25% ÷ 90 日年化波動)。 */

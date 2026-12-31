@@ -209,6 +209,53 @@ public class BoardTest {
         return board(book(h), h.symbol).rows.get(0).stops.get(0);
     }
 
+    /** 長期到停手線就不能再叫人買；目標變 0 還有持倉，要說賣出。 */
+    @Test
+    public void longTermLineRespectsTheStopLineAndSaysSell() {
+        up.add("BTCUSDT");
+        assertEquals("長期（現貨）：BTC 低於目標，可以買", Words.longTermToday(board(book(), "BTCUSDT")));
+        Board.Book halted = new Board.Book(List.of(), book().account, DrawdownLines.Level.NORMAL,
+                DrawdownLines.Level.NORMAL, DrawdownLines.Level.STOP);
+        assertNull(Words.longTermToday(board(halted, "BTCUSDT")));
+        assertNull("帳本讀不到，不知道已經有多少", Words.longTermToday(board(Board.Book.unreadable(10_000.0), "BTCUSDT")));
+
+        down.add("ETHUSDT");
+        Holding lt = new Holding("x", "ETHUSDT", Strategy.LONG_TERM, Market.SPOT, Direction.LONG, 100, 10,
+                Double.NaN, 0, 1000, NOW - DAY, NOW - DAY);
+        assertEquals("長期（現貨）：ETH 要賣出", Words.longTermToday(board(book(lt), "ETHUSDT")));
+        assertNull(Words.longTermToday(board(book(), "ETHUSDT")));
+    }
+
+    /** 拿來比的是收盤，不是現價：兩個數字都要寫出來，否則現價還沒到時像算錯。 */
+    @Test
+    public void passedStopNamesTheCloseItWasComparedWith() {
+        // 上漲途中的空單：通道中點在收盤下面，掛不出去
+        up.add("BTCUSDT");
+        t(Strategy.MID, "日線收盤 ");
+        t(Strategy.SHORT, "4 小時收盤 ");
+    }
+
+    private void t(Strategy st, String head) {
+        Holding h = new Holding("x", "BTCUSDT", st, Market.FUTURES, Direction.SHORT, 100, 1, 200, 0.005, 10,
+                NOW - DAY / 2, NOW - DAY / 2);
+        StopAdvice a = advice(h);
+        assertEquals(StopAdvice.Action.EXIT_NOW, a.action);
+        assertTrue(a.close > a.to);
+        assertNotEquals(Words.price(a.close), Words.price(a.to));
+        assertEquals(head + Words.price(a.close) + " 已越過新止損 " + Words.price(a.to) + "，直接出場", Words.stop(a));
+    }
+
+    /** 超過目標太多也是「要調整」，但不能說成可以買。 */
+    @Test
+    public void aboveTargetIsNotABuy() {
+        up.add("BTCUSDT");
+        Holding lots = new Holding("x", "BTCUSDT", Strategy.LONG_TERM, Market.SPOT, Direction.LONG, 100, 90,
+                Double.NaN, 0, 9000, NOW - DAY, NOW - DAY);
+        Board b = board(book(lots), "BTCUSDT");
+        assertEquals(tw.tradegate.rules.LongTerm.Advice.ADJUST, b.rows.get(0).longAdvice);
+        assertNull(Words.longTermToday(b));
+    }
+
     @Test
     public void stopOnlyMovesInFavour() {
         up.add("SOLUSDT");
@@ -238,6 +285,8 @@ public class BoardTest {
         StopAdvice flat = advice(holding("XRPUSDT", Direction.LONG, 90, NOW - DAY / 2));
         assertEquals(last <= 103 ? StopAdvice.Action.EXIT_NOW : StopAdvice.Action.MOVE, flat.action);
         assertEquals(103, flat.to, 1e-9);
+        // 拿來比的是日線收盤，不是現價：要寫出是哪個數字，否則現價還沒到時像算錯
+        if (last <= 103) assertEquals("日線收盤 " + Words.price(last) + " 已越過新止損 103，直接出場", Words.stop(flat));
         // 長期持有沒有止損
         Holding lt = new Holding("x", "BTCUSDT", Strategy.LONG_TERM, Market.SPOT, Direction.LONG, 100, 10,
                 Double.NaN, 0, 1000, NOW - DAY, NOW - DAY);

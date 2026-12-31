@@ -32,8 +32,15 @@ public final class StopAdvice {
     public final Action action;
     /** MOVE、EXIT_NOW 時是今天算出來的止損；其他是目前的止損。 */
     public final double to;
+    /** EXIT_NOW 時是拿來比的那根收盤價，不是現價；其他是 NaN。 */
+    public final double close;
 
     private StopAdvice(Holding holding, Action action, double to) {
+        this(holding, action, to, Double.NaN);
+    }
+
+    private StopAdvice(Holding holding, Action action, double to, double close) {
+        this.close = close;
         this.holding = holding;
         this.action = action;
         this.to = to;
@@ -61,7 +68,7 @@ public final class StopAdvice {
         long lastClose = bars == null || bars.isEmpty() ? 0 : bars.get(bars.size() - 1).bar.closeTime + 1;
         if (lastClose <= h.openedAt) return new StopAdvice(h, Action.KEEP, h.stop);
         double next = MidTerm.trailStop(h.direction, h.stop, candidate);
-        if (MidTerm.stopAlreadyPassed(h.direction, next, close)) return new StopAdvice(h, Action.EXIT_NOW, next);
+        if (MidTerm.stopAlreadyPassed(h.direction, next, close)) return new StopAdvice(h, Action.EXIT_NOW, next, close);
         // 使用者照畫面上四捨五入的價格掛單，差一點點不算沒移
         boolean same = Math.abs(next - h.stop) <= h.stop * 1e-4;
         return new StopAdvice(h, same ? Action.KEEP : Action.MOVE, same ? h.stop : next);

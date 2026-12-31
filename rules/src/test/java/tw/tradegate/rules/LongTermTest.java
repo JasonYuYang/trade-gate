@@ -58,6 +58,38 @@ public class LongTermTest {
         assertArrayEquals(new boolean[] {false, true, true, true}, new boolean[] {r.on[0], r.on[1], r.on[2], r.on[3]});
     }
 
+    private static LongTerm.Reading then(double[] c, double next) {
+        double[] d = java.util.Arrays.copyOf(c, c.length + 1);
+        d[c.length] = next;
+        return LongTerm.read(T.daily(d));
+    }
+
+    /** 畫面說「低於 X 就賣光」：下一根剛好等於 X 不變，低一點點就真的全關。用真的規則往下走一天來對。 */
+    @Test
+    public void sellAndReducePricesAreExactlyWhereTheRuleFlips() {
+        java.util.Random random = new java.util.Random(7);
+        int one = 0, many = 0;
+        for (int round = 0; round < 300; round++) {
+            double[] c = new double[160];
+            c[0] = 100;
+            for (int i = 1; i < c.length; i++) c[i] = c[i - 1] * (1 + random.nextGaussian() * 0.03);
+            LongTerm.Reading r = LongTerm.read(T.daily(c));
+            if (r.onCount == 0) {
+                assertNull(r.sellBelow);
+                assertNull(r.reduceBelow);
+                continue;
+            }
+            assertTrue(r.reduceBelow >= r.sellBelow);
+            assertTrue(then(c, r.reduceBelow).onCount >= r.onCount);
+            assertTrue(then(c, r.reduceBelow - 1e-9).onCount < r.onCount);
+            assertTrue(then(c, r.sellBelow).onCount > 0);
+            assertEquals(0, then(c, r.sellBelow - 1e-9).onCount);
+            if (r.reduceBelow > r.sellBelow) many++;
+            else one++;
+        }
+        assertTrue(one + " " + many, one > 10 && many > 10);
+    }
+
     @Test
     public void targetShareFormula() {
         // 50% × 開啟數 ÷ 4 × min(1, 25% ÷ 波動)
