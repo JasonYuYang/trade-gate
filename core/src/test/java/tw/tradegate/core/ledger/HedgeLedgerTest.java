@@ -166,6 +166,9 @@ public class HedgeLedgerTest {
         assertEquals("預覽不寫入", 1, ledger.hedges().size());
         Hedge over = ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "0.2", "4000"));
         assertTrue(over.beyondSpot);
+        assertEquals("同一種合約併成一筆", 1, ledger.hedges().size());
+        OpenRequest more = shortBtc();
+        assertTrue(kinds(ledger.previewOpen(more)).contains(Violation.Kind.HEDGE_UNCOVERED));
         assertFalse("空單超過現貨時，同一個幣不能再加空", ledger.account(null).shortAllowed.contains("BTCUSDT"));
         spot("60000", "1");
         near("0", btc().uncovered());
@@ -234,7 +237,7 @@ public class HedgeLedgerTest {
     public void hedgeCanBeClosedInParts() {
         spot("60000", "1");
         Hedge h = ledger.openHedge(hedge(Hedge.Kind.COIN, "60000", "600", "0.9"));
-        ledger.editHedge(h.id, d("90000"), d("0.03"), "x");
+        ledger.editHedge(h.id, null, d("90000"), d("0.03"), "x");
         Ledger.HedgeClose c = ledger.closeHedge(h.id, d("200"), d("60000"), T0 + 2 * HOUR, false);
         Hedge rest = ledger.hedge(h.id);
         assertEquals(d("400"), rest.size);
@@ -257,7 +260,7 @@ public class HedgeLedgerTest {
         rejects(Code.HEDGE_MARGIN, () -> ledger.openHedge(hedge(Hedge.Kind.COIN, "60000", "600", "0.004")));
         HedgeRequest low = hedge(Hedge.Kind.USDT, "60000", "1", "20000");
         low.closeAbove = d("60000");
-        rejects(Code.STOP_WRONG_SIDE, () -> ledger.openHedge(low));
+        rejects(Code.CLOSE_TOO_LOW, () -> ledger.openHedge(low));
         assertTrue(ledger.hedges().isEmpty());
     }
 
@@ -276,12 +279,135 @@ public class HedgeLedgerTest {
     @Test
     public void hedgesOfOneKindDieTogether() {
         spot("60000", "2");
+        // 併倉之前的兩支手機各記一筆，匯入後會有兩筆
+        L phone = new L();
+        phone.ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "1", "57000"));
         ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "1", "3000"));
-        ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "1", "57000"));
+        ledger.importJson(phone.ledger.exportJson(null));
+        assertEquals(2, ledger.hedges().size());
         BigDecimal p = d("70000"); // 第一筆單獨看 62,686 就爆；合起來 89,552
         assertFalse(btc().dead(p));
         assertEquals(-20_000 - 2 * 104, btc().hedgePnl(p).doubleValue(), 1e-6);
         assertEquals("保證金全賠，加上早就付掉的開倉成本", -60_096, btc().hedgePnl(d("90000")).doubleValue(), 1e-6);
+    }
+
+    /** 交易所把同一種空單併成一筆：600 張 @100,000 加 540 張 @90,000，均價是 95,000，不是 95,263。 */
+    @Test
+    public void addingJoinsThePositionLikeTheExchange() {
+        spot("90000", "2");
+        Hedge a = ledger.openHedge(hedge(Hedge.Kind.COIN, "100000", "600", "0.6"));
+        HedgeRequest q = hedge(Hedge.Kind.COIN, "90000", "540", "0.6");
+        q.note = "再跌一點";
+        Hedge h = ledger.openHedge(q);
+        assertEquals(a.id, h.id);
+        assertEquals(d("1140"), h.size);
+        near("95000", h.entry);
+        near("1.2", h.margin);
+        near("1.2", h.coins());
+        assertEquals("加開 540 張 @90000（再跌一點）", h.note);
+        Ledger.HedgeClose c = ledger.closeHedge(h.id, d("570"), d("70000"), T0 + 2 * HOUR, false);
+        // 57,000 × (1/70,000 − 1/95,000) = 0.2142857，再扣成本 0.0008 × (0.6 + 0.8142857)
+        assertEquals(0.2142857 - 0.0008 * 1.4142857, c.closed.pnl().doubleValue(), 1e-7);
+
+        L u = new L();
+        u.ledger.openHedge(hedge(Hedge.Kind.USDT, "100000", "0.25", "10000"));
+        HedgeRequest more = hedge(Hedge.Kind.USDT, "110000", "0.75", "1");
+        more.margin = null; // 全倉：加開沒有再放錢
+        Hedge j = u.ledger.openHedge(more);
+        near("107500", j.entry);
+        near("10000", j.margin);
+        rejects(Code.MISSING_FIELD, () -> {
+            HedgeRequest first = hedge(Hedge.Kind.COIN, "60000", "1", "1");
+            first.margin = null;
+            u.ledger.openHedge(first);
+        });
+    }
+
+    @Test
+    public void toppingUpTheMarginMovesTheLiquidationPrice() {
+        spot("60000", "2");
+        Hedge h = ledger.openHedge(hedge(Hedge.Kind.USDT, "100000", "0.5", "5000"));
+        assertTrue(btc().dead(d("112000")));
+        ledger.editHedge(h.id, d("10000"), null, null, "");
+        assertFalse(btc().dead(d("112000")));
+        near("119402.985075", btc().liquidation(Hedge.Kind.USDT));
+        ledger.editHedge(h.id, null, null, null, "");
+        near("10000", ledger.hedge(h.id).margin);
+    }
+
+    /** 交易所給的是從開倉到現在的合計，照抄就要對。 */
+    @Test
+    public void fundingIsTheTotalSinceOpeningEvenAfterClosingPart() {
+        spot("60000", "2");
+        Hedge h = ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "1", "20000"));
+        ledger.editHedge(h.id, null, null, d("100"), "");
+        ledger.closeHedge(h.id, d("0.5"), d("60000"), T0 + 2 * HOUR, false);
+        near("100", ledger.fundingTotal(h.id));
+        ledger.editHedge(h.id, null, null, d("120"), "");
+        near("120", ledger.fundingTotal(h.id));
+        ledger.closeHedge(h.id, null, d("60000"), T0 + 3 * HOUR, false);
+        BigDecimal sum = BigDecimal.ZERO;
+        for (Hedge x : ledger.hedges()) sum = sum.add(x.funding);
+        near("120", sum);
+    }
+
+    @Test
+    public void mistakesCanBeDeletedButClosedOnesStay() {
+        spot("60000", "1");
+        Hedge h = ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "1", "20000"));
+        ledger.closeHedge(h.id, d("0.4"), d("60000"), T0 + 2 * HOUR, false);
+        ledger.deleteHedge(h.id);
+        assertEquals(1, ledger.hedges().size());
+        rejects(Code.ALREADY_CLOSED, () -> ledger.deleteHedge(ledger.hedges().get(0).id));
+
+        // 刪掉之後，舊 App 還是看不懂「避險空單比現貨多」這個違規
+        L o = new L();
+        Hedge naked = o.ledger.openHedge(hedge(Hedge.Kind.USDT, "100", "20", "1000"));
+        o.ledger.open(shortBtc());
+        o.ledger.deleteHedge(naked.id);
+        assertEquals(2, new JSONObject(o.ledger.exportJson(null)).getInt("version"));
+    }
+
+    /** 訊號空單和避險在交易所是同一個倉位。 */
+    @Test
+    public void signalShortBringsLiquidationCloser() {
+        spot("60000", "1");
+        ledger.openHedge(hedge(Hedge.Kind.USDT, "100", "0.5", "10"));
+        assertNull(btc().mergedLiquidation());
+        OpenRequest q = shortBtc();
+        q.qty = q.computedQty = d("0.5");
+        q.entry = d("100");
+        ledger.open(q);
+        near("109.452736", btc().mergedLiquidation()); // (50 + 50 + 10) ÷ 1.005；單獨看是 119.4
+    }
+
+    /** 現貨賣光、又記了中期做多：避險賺到的幣還是要收得進來，存檔也讀得回來。 */
+    @Test
+    public void coinProfitIsKeptBesideAMidTermLong() {
+        Trade s = spot("100", "10");
+        Hedge h = ledger.openHedge(hedge(Hedge.Kind.COIN, "100", "10", "10"));
+        ledger.close(s.id, d("100"), T0 + HOUR, Trade.ExitReason.REBALANCE);
+        ledger.open(mid("BTCUSDT"));
+        ledger.closeHedge(h.id, null, d("80"), T0 + 2 * HOUR, false);
+        assertTrue(btc().spot.signum() > 0);
+        assertEquals(ledger.trades(), new Ledger(l.kv, l.clock).trades());
+        L other = new L();
+        other.ledger.importJson(ledger.exportJson(null));
+        assertEquals(ledger.trades(), other.ledger.trades());
+        // 反過來不放行：手上有那些幣，就不能再開做多
+        ledger.close(ledger.trades().get(1).id, d("110"), T0 + 3 * HOUR, Trade.ExitReason.MANUAL);
+        rejects(Code.ALREADY_OPEN, () -> ledger.open(mid("BTCUSDT")));
+    }
+
+    /** 全平之後也要看得到總帳：現貨、付掉的、已平的避險加起來。 */
+    @Test
+    public void pastResultsStayOnTheCoin() {
+        spot("60000", "1");
+        assertNull(btc().pastPnl);
+        Hedge h = ledger.openHedge(hedge(Hedge.Kind.COIN, "60000", "600", "1"));
+        ledger.closeHedge(h.id, null, d("120000"), T0 + 2 * HOUR, false);
+        double all = btc().soldPnl.add(btc().pastPnl).add(btc().spotPnl(d("120000"))).doubleValue();
+        assertEquals(0.4988 * 120_000 - 60_000, all, 300);
     }
 
     // ---- 匯出、匯入 ----
@@ -290,7 +416,7 @@ public class HedgeLedgerTest {
     public void roundTripIsExact() {
         spot("60000", "3");
         Hedge a = ledger.openHedge(hedge(Hedge.Kind.COIN, "61234.5", "300", "0.7"));
-        ledger.editHedge(a.id, d("80000"), d("-0.0123"), "備註");
+        ledger.editHedge(a.id, null, d("80000"), d("-0.0123"), "備註");
         Hedge b = ledger.openHedge(hedge(Hedge.Kind.USDT, "60000", "3", "20000"));
         ledger.closeHedge(b.id, d("1"), d("70000"), T0 + 2 * HOUR, true);
         L other = new L();

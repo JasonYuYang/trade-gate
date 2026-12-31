@@ -8,6 +8,7 @@ import tw.tradegate.core.data.Part;
 import tw.tradegate.core.data.Refresher;
 import tw.tradegate.core.data.Snapshot;
 import tw.tradegate.core.ledger.Exposure;
+import tw.tradegate.rules.Direction;
 import tw.tradegate.rules.Allocator;
 import tw.tradegate.rules.CoinCheck;
 import tw.tradegate.rules.DrawdownLines;
@@ -112,11 +113,17 @@ public final class Board {
             return !stops.isEmpty();
         }
 
-        /** 手上只有長期現貨，今天又有可以開的空單：持倉不能把這個訊號蓋掉。 */
-        public boolean alsoOpen() {
-            if (!held() || !main().canOpen()) return false;
+        /** 持倉都是長期現貨（至少一筆）。 */
+        boolean onlyLongTerm() {
             for (StopAdvice s : stops) if (s.holding.strategy != Strategy.LONG_TERM) return false;
-            return true;
+            return held();
+        }
+
+        /** 手上只有長期現貨，今天又有做空訊號：不管能不能開，都要說結論，不能被「持倉」蓋掉。 */
+        public boolean shortToo() {
+            Plan p = main();
+            return onlyLongTerm() && p.signal.kind == CoinCheck.Kind.SIGNAL && p.signal.direction == Direction.SHORT
+                    && (p.slot == null || p.slot.outcome != Allocator.Outcome.ALREADY_HELD);
         }
 
         /** 避險空單要處理：超過現貨、可能已被強平，或漲到自己設的收掉價。 */
@@ -202,10 +209,10 @@ public final class Board {
         return r.main().canOpen() ? 2 : 3;
     }
 
-    /** 沒有持倉的幣裡，主要結論是 v 的有幾個；只有長期現貨、又有空單可以開的也算。 */
+    /** 沒有持倉的幣裡，主要結論是 v 的有幾個；只有長期現貨、又有做空訊號的也算。 */
     public int count(Plan.Verdict v) {
         int n = 0;
-        for (Row r : rows) if ((!r.held() || r.alsoOpen()) && r.main().verdict == v) n++;
+        for (Row r : rows) if ((!r.held() || r.shortToo()) && r.main().verdict == v) n++;
         return n;
     }
 

@@ -53,6 +53,7 @@ public class HedgeActivity extends BaseActivity {
         Exposure now;
         Hedge hedge;
         Double price;
+        BigDecimal funding;
     }
 
     private static final class Outcome {
@@ -119,6 +120,7 @@ public class HedgeActivity extends BaseActivity {
             if (id != null) {
                 a.hedge = l.hedge(id);
                 if (a.hedge == null) return;
+                a.funding = l.fundingTotal(id);
             }
             String s = a.hedge == null ? symbol : a.hedge.symbol;
             a.now = l.exposure(s);
@@ -137,10 +139,10 @@ public class HedgeActivity extends BaseActivity {
         form.put(NOTE, h == null ? "" : h.note);
         form.put(ENTRY, mode.equals(OPEN) ? price : "");
         form.put(SIZE, h == null ? "" : Amounts.plain(h.size));
-        form.put(MARGIN, "");
+        form.put(MARGIN, h == null ? "" : Amounts.plain(h.margin));
         form.put(ABOVE, h == null || h.closeAbove == null ? "" : Amounts.plain(h.closeAbove));
-        form.put(FUNDING, h == null || h.funding.signum() == 0 ? "" : Amounts.plain(h.funding.abs()));
-        if (h != null && h.funding.signum() < 0) form.put(PAID, "1");
+        form.put(FUNDING, h == null || around.funding.signum() == 0 ? "" : Amounts.plain(around.funding.abs()));
+        if (h != null && around.funding.signum() < 0) form.put(PAID, "1");
     }
 
     private Hedge.Kind kind() {
@@ -190,8 +192,14 @@ public class HedgeActivity extends BaseActivity {
         EditText size = number(n, coin ? "開幾張空單（一張 " + Hedge.face(e.symbol) + " 美元）" : "空幾顆", SIZE);
         n.addView(LedgerUi.buttons(this, Ui.button(this, "避險一半", false, () -> part(size, "0.5")),
                 Ui.button(this, "避險全部", false, () -> part(size, "1"))), Ui.gap(this, 6));
-        number(n, coin ? "押幾顆幣" : "押多少 USDT", MARGIN);
-        n.addView(Ui.note(this, "逐倉填這筆押的；全倉填合約帳戶裡" + (coin ? "這個幣" : " USDT ") + "的總數，強平價會比較不準。"), Ui.gap(this, 2));
+        boolean more = joins();
+        number(n, more ? (coin ? "這次加押幾顆幣（沒加就不填）" : "這次加押多少 USDT（沒加就不填）") : coin ? "押幾顆幣" : "押多少 USDT", MARGIN);
+        BigDecimal put = BigDecimal.ZERO;
+        for (Hedge h : e.hedges) if (h.kind == kind()) put = h.margin;
+        String unit = coin ? " 顆" : " USDT";
+        n.addView(Ui.note(this, more ? "已經押 " + Words.coins(put) + unit + "。同一種合約在交易所是同一個倉位，這次會併進去，均價和保證金合起來算。"
+                : (coin ? "押得和避險的顆數一樣多，漲多少都不會強平。" : "押得越少，越早被強平。")
+                + "全倉請填合約帳戶裡" + (coin ? "這個幣" : " USDT ") + "的總數，但帳戶裡的其他單也會用到它，強平價會不準。"), Ui.gap(this, 2));
         number(n, "漲到多少就收掉（可不填）", ABOVE);
         time(n, "進場時間");
         text(n, "備註（可不填）", NOTE);
@@ -213,11 +221,15 @@ public class HedgeActivity extends BaseActivity {
                     : left.multiply(entry).divide(Hedge.face(around.now.symbol), 0, RoundingMode.DOWN);
         }
         if (left.signum() > 0) to.setText(Amounts.plain(left.round(new MathContext(12, RoundingMode.DOWN))));
-        else android.widget.Toast.makeText(this, entry == null ? "請先填進場價" : "沒有還沒避險的現貨", android.widget.Toast.LENGTH_LONG).show();
+        else android.widget.Toast.makeText(this, entry == null ? "請先填進場價"
+                : around.now.spot.compareTo(around.now.hedged) > 0 ? "剩下的現貨不到一張，幣本位開不了" : "沒有還沒避險的現貨", android.widget.Toast.LENGTH_LONG).show();
     }
 
     private void showEdit(LinearLayout c) {
         describe(c);
+        boolean coin = around.hedge.kind == Hedge.Kind.COIN;
+        number(c, "現在總共押" + (coin ? "幾顆幣" : "多少 USDT"), MARGIN);
+        c.addView(Ui.note(this, "補過保證金就改成補完的總數，強平價會重算。"), Ui.gap(this, 2));
         number(c, "漲到多少就收掉（可不填）", ABOVE);
         String[] ways = {"收到", "付出"};
         LedgerUi.choice(c, "到目前為止的資金費", form.containsKey(PAID) ? ways[1] : ways[0], ways, null, i -> {
@@ -226,13 +238,18 @@ public class HedgeActivity extends BaseActivity {
             again();
         });
         number(c, "累計多少" + (around.hedge.kind == Hedge.Kind.COIN ? "顆幣" : " USDT") + "（可不填）", FUNDING);
-        c.addView(Ui.note(this, "App 不會自己算。到交易所的資金費紀錄看合計，抄過來。"), Ui.gap(this, 2));
+        c.addView(Ui.note(this, "App 不會自己算。到交易所的資金費紀錄，看這個合約從開倉到現在的合計，抄過來。已經平掉的部分也包含在內，不用自己扣。"), Ui.gap(this, 2));
         text(c, "備註（可不填）", NOTE);
+        c.addView(Ui.link(this, "打錯了，刪掉這筆", () -> new android.app.AlertDialog.Builder(this)
+                .setTitle("刪掉這筆避險空單？")
+                .setMessage("只有記錯時才刪。真的平倉請按「平倉」，賺賠才會留下來。刪掉就找不回來。")
+                .setPositiveButton("刪掉", (d, w) -> delete())
+                .setNegativeButton("取消", null).show()), Ui.gap(this, 10));
     }
 
     private void showClose(LinearLayout c) {
         describe(c);
-        c.addView(Ui.note(this, "資金費：" + HedgeText.funding(around.hedge) + "。要改，請先回去按「修改」。"), Ui.gap(this, 4));
+        c.addView(Ui.note(this, "資金費：" + HedgeText.funding(around.hedge, around.funding) + "。要改，請先回去按「修改」。"), Ui.gap(this, 4));
         boolean coin = around.hedge.kind == Hedge.Kind.COIN;
         number(c, (coin ? "這次平幾張" : "這次平幾顆") + "（全部是 " + Amounts.plain(around.hedge.size) + "）", SIZE);
         String[] how = {"自己平倉", "被交易所強平"};
@@ -251,6 +268,12 @@ public class HedgeActivity extends BaseActivity {
         c.addView(Ui.pair(this, "數量", HedgeText.size(h)));
         c.addView(Ui.pair(this, "進場價", Words.price(h.entry.doubleValue())));
         c.addView(Ui.pair(this, "保證金", HedgeText.margin(h)));
+    }
+
+    /** 同一種合約已經有單，這次是加開。 */
+    private boolean joins() {
+        for (Hedge h : around.now.hedges) if (h.kind == kind()) return true;
+        return false;
     }
 
     private EditText number(LinearLayout to, String label, String key) {
@@ -294,6 +317,10 @@ public class HedgeActivity extends BaseActivity {
         }
     }
 
+    private static BigDecimal from(Around a, HedgeRequest q) {
+        return a.price == null ? q.entry : BigDecimal.valueOf(a.price);
+    }
+
     private int previews;
 
     /** 跟著輸入更新「開下去會變怎樣」。要讀帳本，所以在背景算。 */
@@ -306,11 +333,12 @@ public class HedgeActivity extends BaseActivity {
         q.entry = parse(ENTRY);
         q.size = parse(SIZE);
         q.margin = parse(MARGIN);
+        boolean noMargin = q.margin == null && !(joins() && form.get(MARGIN).trim().isEmpty());
         q.closeAbove = parse(ABOVE);
         App app = App.get(this);
         q.openedAt = app.clock.now();
         LinearLayout to = result;
-        if (q.entry == null || q.size == null || q.margin == null) {
+        if (q.entry == null || q.size == null || noMargin) {
             to.removeAllViews();
             to.addView(Ui.note(this, "填好進場價、數量和保證金就會算。"));
             return;
@@ -323,7 +351,7 @@ public class HedgeActivity extends BaseActivity {
                 to.addView(Ui.warn(this, error));
                 return;
             }
-            for (HedgeText.Line l : HedgeText.outcome((Exposure) got[0], q.kind, q.entry, q.closeAbove)) {
+            for (HedgeText.Line l : HedgeText.outcome((Exposure) got[0], q.kind, from(around, q), q.closeAbove)) {
                 to.addView(l.warn() ? Ui.warn(this, l.text()) : Ui.body(this, l.text()), Ui.gap(this, 4));
             }
         });
@@ -335,9 +363,9 @@ public class HedgeActivity extends BaseActivity {
         if (footer == null) return;
         footer.removeAllViews();
         if (problem != null) footer.addView(Ui.warn(this, "⚠ " + problem), Ui.gap(this, 0));
-        if (asked != null) footer.addView(mode.equals(CLOSE) ? Ui.body(this, asked) : Ui.warn(this, asked), Ui.gap(this, 0));
-        String name = saving ? "儲存中…" : asked == null ? (mode.equals(CLOSE) ? "看結果" : "記下來")
-                : mode.equals(CLOSE) ? "確定平倉" : "照樣記下來";
+        if (asked != null) footer.addView(asked.contains("\n") ? Ui.warn(this, asked) : Ui.body(this, asked), Ui.gap(this, 0));
+        String name = saving ? "儲存中…" : asked == null ? (mode.equals(EDIT) ? "記下來" : "看結果")
+                : mode.equals(CLOSE) ? "確定平倉" : "確定，記下來";
         footer.addView(Ui.button(this, name, true, this::save), Ui.gap(this, 10));
         footer.addView(Ui.button(this, "取消", false, this::finish), Ui.gap(this, 8));
     }
@@ -367,6 +395,26 @@ public class HedgeActivity extends BaseActivity {
         });
     }
 
+    private void delete() {
+        if (saving) return;
+        saving = true;
+        App app = App.get(this);
+        String id = around.hedge.id;
+        load(() -> {
+            String bad = LedgerUi.attempt(() -> app.ledger().deleteHedge(id));
+            if (bad == null) LedgerUi.redraw(this);
+            return bad;
+        }, bad -> {
+            saving = false;
+            if (bad == null) {
+                finish();
+                return;
+            }
+            problem = bad;
+            show();
+        });
+    }
+
     private void save(App app, Map<String, String> f, String id, String symbol, String seen, Outcome o) {
         synchronized (SAVED) {
             if (SAVED.contains(f.get(TOKEN))) {
@@ -376,9 +424,13 @@ public class HedgeActivity extends BaseActivity {
             Ledger l = app.ledger();
             long when = f.containsKey(AT) ? at(f) : app.clock.now();
             if (mode.equals(EDIT)) {
-                BigDecimal above = number(f, ABOVE, o, true), funding = number(f, FUNDING, o, true);
+                BigDecimal margin = number(f, MARGIN, o, false), above = number(f, ABOVE, o, true), funding = number(f, FUNDING, o, true);
                 if (!o.errors.isEmpty()) return;
-                l.editHedge(id, above, funding != null && f.containsKey(PAID) ? funding.negate() : funding, f.get(NOTE).trim());
+                BigDecimal liq = l.liquidationWith(id, margin);
+                o.ask = liq != null && above != null && above.compareTo(liq) >= 0
+                        ? "強平價（估算）" + Words.price(liq.doubleValue()) + "。\n" + HedgeText.ABOVE_LIQUIDATION : null;
+                if (o.ask != null && !o.ask.equals(seen)) return;
+                l.editHedge(id, margin, above, funding != null && f.containsKey(PAID) ? funding.negate() : funding, f.get(NOTE).trim());
             } else if (mode.equals(CLOSE)) {
                 BigDecimal size = number(f, SIZE, o, false), price = number(f, ENTRY, o, false);
                 if (!o.errors.isEmpty()) return;
@@ -392,17 +444,20 @@ public class HedgeActivity extends BaseActivity {
                 q.kind = Hedge.Kind.valueOf(f.get(KIND));
                 q.entry = number(f, ENTRY, o, false);
                 q.size = number(f, SIZE, o, false);
-                q.margin = number(f, MARGIN, o, false);
+                boolean more = false;
+                for (Hedge h : l.exposure(symbol).hedges) more |= h.kind == q.kind;
+                q.margin = number(f, MARGIN, o, more);
                 q.closeAbove = number(f, ABOVE, o, true);
                 q.openedAt = when;
                 q.note = f.get(NOTE).trim();
                 if (!o.errors.isEmpty()) return;
                 StringBuilder ask = new StringBuilder();
-                for (HedgeText.Line x : HedgeText.outcome(l.previewHedge(q), q.kind, q.entry, q.closeAbove)) {
-                    if (x.warn()) ask.append(ask.length() == 0 ? "" : "\n").append(x.text());
+                for (HedgeText.Line x : HedgeText.outcome(l.previewHedge(q), q.kind, from(around, q), q.closeAbove)) {
+                    // 第一句是避險了幾成，一定要先看過：把 1 張當成 1 顆，存進去就以為有保護
+                    if (x.warn() || ask.length() == 0) ask.append(ask.length() == 0 ? "" : "\n").append(x.text());
                 }
-                o.ask = ask.length() == 0 ? null : ask.toString();
-                if (o.ask != null && !o.ask.equals(seen)) return;
+                o.ask = ask.toString();
+                if (!o.ask.equals(seen)) return;
                 l.openHedge(q);
             }
             SAVED.add(f.get(TOKEN));

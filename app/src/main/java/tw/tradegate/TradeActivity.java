@@ -515,7 +515,7 @@ public class TradeActivity extends BaseActivity {
             return;
         }
         Board.Row row = o.trade == null ? null : around.rows.get(o.trade.symbol);
-        sameContract = row != null && row.hedge != null && o.trade.market == tw.tradegate.rules.Market.FUTURES;
+        sameContract = row != null && row.hedge != null && row.hedge.has(tw.tradegate.core.ledger.Hedge.Kind.USDT) && o.trade.market == tw.tradegate.rules.Market.FUTURES;
         // 有止損的單，存好後再提醒一次去交易所掛單
         if ((mode.equals(OPEN) || mode.equals(MOVE)) && o.trade != null && o.trade.currentStop() != null) {
             done = "已記下。" + Words.base(o.trade.symbol) + " 的止損是 " + Words.price(o.trade.currentStop().doubleValue()) + "。";

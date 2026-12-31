@@ -305,7 +305,7 @@ public final class Words {
             case ALREADY_HELD:
                 // 沒有持倉卻被擋，是因為同一天的中期訊號排在前面
                 if (r.hedge != null && r.hedge.uncovered().signum() > 0) return "避險空單比現貨多，先處理完";
-                return r.held() ? "這個幣已有持倉" : "中期已有訊號，同一個幣不開第二筆";
+                return r.held() && !(r.onlyLongTerm() && p.signal.direction == Direction.SHORT) ? "這個幣已有持倉" : "中期已有訊號，同一個幣不開第二筆";
             case QUOTA_FULL: return "風險額度已滿（" + percent(RuleConfig.TOTAL_RISK_CAP) + "）";
             case INSUFFICIENT_FUNDS: return "資金不足，跳過";
             default: return "現價已越過止損";
@@ -334,6 +334,12 @@ public final class Words {
         List<String> out = new ArrayList<>();
         for (Board.Row r : b.rows) if (r.hedgeTrouble()) out.add(base(r.symbol()) + " " + hedge(r));
         return out;
+    }
+
+    /** 避險空單要處理、今天又有訊號：兩件事都要說，並講清楚先後。不是這種情況是 null。 */
+    public static String signalToo(Board.Row r) {
+        if (!r.hedgeTrouble() || !r.main().canOpen()) return null;
+        return "今天另有訊號：" + (r.main() == r.shortTerm ? "短期" : "") + verdict(r.main()) + "。先處理好避險空單再看";
     }
 
     /** 這個幣的避險狀態；沒有避險是 null。 */

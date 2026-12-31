@@ -22,7 +22,7 @@ public final class Hedge {
     }
 
     static final class Fields {
-        String id, symbol, note = "";
+        String id, symbol, note = "", from;
         Kind kind;
         BigDecimal entry, size, face, margin, costRate, closeAbove, funding = BigDecimal.ZERO, exit;
         long openedAt;
@@ -31,6 +31,8 @@ public final class Hedge {
     }
 
     public final String id, symbol, note;
+    /** 只平一部分時，從哪一筆分出來的；不是就是 null。 */
+    final String from;
     public final Kind kind;
     public final BigDecimal entry;
     /** USDT 本位是顆數，幣本位是張數。 */
@@ -57,6 +59,7 @@ public final class Hedge {
         id = f.id;
         symbol = f.symbol;
         note = f.note;
+        from = f.from;
         kind = f.kind;
         entry = f.entry;
         size = f.size;
@@ -77,6 +80,7 @@ public final class Hedge {
         f.id = id;
         f.symbol = symbol;
         f.note = note;
+        f.from = from;
         f.kind = kind;
         f.entry = entry;
         f.size = size;
@@ -132,10 +136,14 @@ public final class Hedge {
             margin = margin.add(h.margin);
         }
         if (kind == null) return null;
+        if (kind == Kind.USDT) return usdtLiquidation(usd, margin, coins);
         BigDecimal keep = BigDecimal.valueOf(RuleConfig.MAINT_MARGIN_ESTIMATE);
-        if (kind == Kind.USDT) return usd.add(margin).divide(coins.multiply(BigDecimal.ONE.add(keep)), Decimals.MC);
         BigDecimal left = coins.subtract(margin);
         return left.signum() <= 0 ? null : usd.multiply(BigDecimal.ONE.subtract(keep)).divide(left, Decimals.MC);
+    }
+
+    static BigDecimal usdtLiquidation(BigDecimal usd, BigDecimal margin, BigDecimal coins) {
+        return usd.add(margin).divide(coins.multiply(BigDecimal.ONE.add(BigDecimal.valueOf(RuleConfig.MAINT_MARGIN_ESTIMATE))), Decimals.MC);
     }
 
     /** 以 price 平倉的賺賠，含進出成本和資金費；單位和 margin 一樣。到了強平價就是賠掉整筆保證金。 */
@@ -176,7 +184,7 @@ public final class Hedge {
 
     private List<Object> all() {
         return Arrays.asList(id, symbol, note, kind, entry, size, face, margin, costRate, closeAbove, funding, openedAt,
-                exit, closedAt, liquidated, beyondSpot);
+                exit, closedAt, liquidated, beyondSpot, from);
     }
 
     @Override

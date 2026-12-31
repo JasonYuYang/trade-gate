@@ -22,6 +22,8 @@ public final class LedgerException extends RuntimeException {
         NOT_FOUND, ALREADY_CLOSED,
         /** 避險的保證金太少，一開就會被強平。 */
         HEDGE_MARGIN,
+        /** 「漲到多少就收掉」沒有比進場價高。 */
+        CLOSE_TOO_LOW,
         /** 平倉或賣出的數量比手上的多，或張數不是整數。 */
         BAD_SIZE,
         /** 沒有達到停手線，不能重設回撤起點。 */

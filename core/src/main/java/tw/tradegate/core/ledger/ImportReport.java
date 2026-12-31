@@ -10,7 +10,9 @@ public final class ImportReport {
         /** 編號一樣但內容不同。 */
         DIFFERENT,
         /** 這個幣在手機上已經有另一筆未結束的單。 */
-        COIN_ALREADY_OPEN
+        COIN_ALREADY_OPEN,
+        /** 本身是新的，但和有衝突的單是同一批；只收一半，顆數和賺賠會重複算。 */
+        RELATED
     }
 
     public static final class Conflict {

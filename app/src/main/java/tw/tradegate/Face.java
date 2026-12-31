@@ -188,8 +188,15 @@ final class Face {
     }
 
     static String stopWords(StopAdvice s, Board.Row r, boolean label) {
-        String text = sell(s, r) ? "長期目標 0%，要賣出" + (r.hedge == null ? "" : "（先平避險空單）") : Words.stop(s);
+        String text = !sell(s, r) ? Words.stop(s) : r.hedge == null ? "長期目標 0%，要賣出" : "長期目標 0%；想賣，要先平避險空單";
         return label ? Words.strategy(s.holding.strategy) + "：" + text : text;
+    }
+
+    /** 每筆持倉一行；分很多次買的長期會說一樣的話，只寫一次。 */
+    static List<Tile.Text> stopLines(List<StopAdvice> all, Board.Row r, boolean label) {
+        java.util.LinkedHashSet<Tile.Text> out = new java.util.LinkedHashSet<>();
+        for (StopAdvice s : all) out.add(new Tile.Text(stopWords(s, r, label), !calm(s, r)));
+        return new ArrayList<>(out);
     }
 
     private static Piece stop(StopAdvice s, Board.Row r, boolean label) {
@@ -203,10 +210,13 @@ final class Face {
         out.add(coin(r));
         if (r.hedgeTrouble()) {
             out.add(one(Words.hedge(r), Tone.WARN, true, VERDICT));
-            if (r.held()) out.add(one("另 " + r.stops.size() + " 筆持倉", Tone.SUB, false, REASON));
+            // 價格一漲，碰到止損和避險要處理常常同時發生，不能只說一件
+            if (r.held() && !calm(urgent(r).get(0), r) && !sell(urgent(r).get(0), r)) out.add(stop(urgent(r).get(0), r, true));
+            else if (Words.signalToo(r) != null) out.add(one(Words.signalToo(r), Tone.SUB, false, REASON));
+            else if (r.held()) out.add(one("另 " + r.stops.size() + " 筆持倉", Tone.SUB, false, REASON));
             return out;
         }
-        if (r.alsoOpen()) {
+        if (r.shortToo()) {
             out.add(verdict(r.main()));
             out.add(stop(urgent(r).get(0), r, true));
             return out;
@@ -229,10 +239,11 @@ final class Face {
         List<Piece> out = new ArrayList<>();
         out.add(coin(r));
         if (r.hedgeTrouble()) {
-            out.add(one("避險空單要處理", Tone.WARN, true, VERDICT));
+            boolean both = r.held() && !calm(urgent(r).get(0), r) && !sell(urgent(r).get(0), r);
+            out.add(one(both ? "止損和避險要處理" : "避險空單要處理", Tone.WARN, true, VERDICT));
             return out;
         }
-        if (!r.held() || r.alsoOpen()) {
+        if (!r.held() || r.shortToo()) {
             out.add(verdict(r.main()));
             if (!r.check.tested) out.add(untested());
             return out;

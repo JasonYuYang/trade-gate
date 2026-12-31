@@ -94,7 +94,8 @@ public final class Stats {
             marks += t.violations.size();
             if (!t.violations.isEmpty()) marked++;
             if (t.isOpen()) openCount++;
-            else closed.add(t);
+            // 幣本位避險虧的幣是避險的結果，不是長期的一次買賣；算進來會誤觸停手線
+            else if (t.exitReason != Trade.ExitReason.HEDGE_LOSS) closed.add(t);
         }
         closed.sort(BY_EXIT);
         Set<String> seen = s == null ? new HashSet<>() : acknowledged(resets);

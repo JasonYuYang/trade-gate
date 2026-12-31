@@ -23,6 +23,7 @@ final class Book {
 
     /**
      * 這筆未結束的單會不會和帳本裡的撞幣。規格：同一個幣已有持倉時，不再開第二筆。
+     * 幣本位避險賺到的幣（t.hedge 不是 null）不是使用者開的單，什麼時候都收。
      * 例外：長期加長期（靠分批買進調整占比，每次各記一筆），和長期現貨加照訊號做空（docs/hedge.md）。
      */
     boolean coinTaken(Trade t) {
@@ -35,12 +36,13 @@ final class Book {
 
     private static boolean together(Trade a, Trade b) {
         boolean x = a.strategy == Strategy.LONG_TERM, y = b.strategy == Strategy.LONG_TERM;
-        return x && y || x && b.direction == Direction.SHORT || y && a.direction == Direction.SHORT;
+        return x && y || x && a.hedge != null || y && b.hedge != null || x && b.direction == Direction.SHORT || y && a.direction == Direction.SHORT;
     }
 
     /** 只懂版本 1 的 App 會把這份當成壞掉、換成空的；寫成版本 2，它才會說「請更新」。 */
     boolean needsVersion2() {
         if (!hedges.isEmpty()) return true;
+        for (Trade t : trades) for (Violation v : t.violations) if (v.kind == Violation.Kind.HEDGE_UNCOVERED) return true;
         for (Trade a : trades) {
             if (!a.isOpen() || a.strategy != Strategy.LONG_TERM) continue;
             for (Trade b : trades) {

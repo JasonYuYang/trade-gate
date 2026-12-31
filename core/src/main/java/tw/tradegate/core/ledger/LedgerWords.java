@@ -36,6 +36,7 @@ public final class LedgerWords {
             case INSUFFICIENT_FUNDS: return "資金不足";
             case REWARD_RISK_LOW: return "盈虧比低於 2";
             case REWARD_RISK_HIGH: return "盈虧比高於 5";
+            case HEDGE_UNCOVERED: return "避險空單已經比現貨多，還加空";
             case CHASE: return "離訊號價太遠，追價";
             case STOP_WIDENED: return "止損往不利的方向移";
             default: return "該移止損時沒有移";
@@ -56,6 +57,7 @@ public final class LedgerWords {
             case BAD_NUMBER: return "有數字不合理，請再檢查一次";
             case BAD_TIME: return "時間不對：不能在未來，也不能早於進場或上一次移止損";
             case STOP_WRONG_SIDE: return "止損放錯邊：做多要低於進場價，做空要高於進場價";
+            case CLOSE_TOO_LOW: return "「漲到多少就收掉」要比進場價高";
             case STOP_NOT_APPLICABLE: return "長期持有不設止損";
             case STOP_UNCHANGED: return "新的止損和現在一樣，不用再記";
             case MARKET_NOT_ALLOWED: return "這個組合不做：只有 BTC、ETH 可以做空、短期和長期";
@@ -195,6 +197,7 @@ public final class LedgerWords {
         if (!r.conflicts.isEmpty()) out.add("有 " + r.conflicts.size() + " 筆衝突，保留手機上的，檔案裡的不匯入：");
         for (ImportReport.Conflict c : r.conflicts) {
             out.add("・" + Words.base(c.symbol) + "：" + (c.why == ImportReport.Why.DIFFERENT ? "同一筆單，內容不同"
+                    : c.why == ImportReport.Why.RELATED ? "和衝突的單是同一批（賣掉的一部分，或避險賺賠的幣）"
                     : "手機上已有這個幣未結束的單"));
         }
         for (String s : r.uncovered) {

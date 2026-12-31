@@ -25,12 +25,19 @@ public final class Exposure {
     public final BigDecimal hedged, pledged;
     public final List<Hedge> hedges;
     private final List<Trade> longTerm;
+    /** 已經賣掉（或付掉）的長期、已經平掉的避險，換成 USDT 的賺賠；一筆都沒有是 null。 */
+    public final BigDecimal soldPnl, pastPnl;
+    private final List<Trade> shorts = new ArrayList<>();
 
     Exposure(String symbol, Collection<Trade> trades, Collection<Hedge> all) {
         this.symbol = symbol;
         BigDecimal s = BigDecimal.ZERO, m = s, n = s, h = s, p = s;
         List<Trade> lots = new ArrayList<>();
+        BigDecimal sold = null, past = null;
         for (Trade t : trades) {
+            if (!t.isOpen() && t.symbol.equals(symbol) && t.strategy == Strategy.LONG_TERM) {
+                sold = (sold == null ? BigDecimal.ZERO : sold).add(t.pnl());
+            }
             if (!t.isOpen() || !t.symbol.equals(symbol)) continue;
             if (t.strategy == Strategy.LONG_TERM) {
                 s = s.add(t.qty);
@@ -39,15 +46,21 @@ public final class Exposure {
                 m = m.add(t.qty);
             } else {
                 n = n.add(t.qty);
+                shorts.add(t);
             }
         }
         List<Hedge> open = new ArrayList<>();
         for (Hedge x : all) {
+            if (!x.isOpen() && x.symbol.equals(symbol)) {
+                past = (past == null ? BigDecimal.ZERO : past).add(x.usdt(x.pnl(), x.exit));
+            }
             if (!x.isOpen() || !x.symbol.equals(symbol)) continue;
             open.add(x);
             h = h.add(x.coins());
             if (x.kind == Hedge.Kind.COIN) p = p.add(x.margin);
         }
+        soldPnl = sold;
+        pastPnl = past;
         spot = s;
         midSpot = m;
         signalShort = n;
@@ -74,9 +87,31 @@ public final class Exposure {
         return out;
     }
 
+    /** 有沒有這種合約的避險單。 */
+    public boolean has(Hedge.Kind k) {
+        return !of(k).isEmpty();
+    }
+
     /** 這種合約合起來的強平價（估算）；沒有單或不會強平是 null。 */
     public BigDecimal liquidation(Hedge.Kind k) {
         return Hedge.liquidation(of(k));
+    }
+
+    /**
+     * 訊號空單和 USDT 本位避險在交易所通常是同一個倉位：兩筆合起來、保證金只算避險那邊的強平價。
+     * 這是保守的算法，全倉時就是這樣；沒有同時存在就是 null。
+     */
+    public BigDecimal mergedLiquidation() {
+        BigDecimal usd = BigDecimal.ZERO, coins = signalShort, margin = usd;
+        for (Trade t : shorts) usd = usd.add(t.notional());
+        List<Hedge> same = of(Hedge.Kind.USDT);
+        if (same.isEmpty() || shorts.isEmpty()) return null;
+        for (Hedge h : same) {
+            usd = usd.add(h.notional());
+            coins = coins.add(h.coins());
+            margin = margin.add(h.margin);
+        }
+        return Hedge.usdtLiquidation(usd, margin, coins);
     }
 
     /** 價格到這裡時，這種合約是不是已經被強平。 */

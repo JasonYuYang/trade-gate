@@ -16,6 +16,8 @@ final class HedgeText {
     static final String SAME_POSITION = "你同時有避險空單。交易所通常會把同一個合約的空單併成一筆：止損單請填這筆的數量，不要選「全部平倉」，不然避險會一起被平掉。";
     static final String HOW = "手上有 BTC、ETH 現貨想避險：先把現貨記成「長期」，再按那張卡上的「避險」。";
 
+    static final String ABOVE_LIQUIDATION = "你填的收掉價比強平價高，還沒到就先被強平了。";
+
     record Line(String text, boolean warn) {}
 
     private HedgeText() {}
@@ -41,9 +43,9 @@ final class HedgeText {
         return amount(h.kind, h.margin);
     }
 
-    static String funding(Hedge h) {
-        int s = h.funding.signum();
-        return s == 0 ? "還沒填" : (s > 0 ? "收到 " : "付出 ") + amount(h.kind, h.funding.abs());
+    static String funding(Hedge h, BigDecimal v) {
+        int s = v.signum();
+        return s == 0 ? "還沒填" : (s > 0 ? "收到 " : "付出 ") + amount(h.kind, v.abs());
     }
 
     static String net(Exposure e) {
@@ -52,21 +54,35 @@ final class HedgeText {
         return s == 0 ? "剛好抵掉" : s > 0 ? "等於持有 " + Words.coins(n) + " 顆" : "等於放空 " + Words.coins(n.negate()) + " 顆";
     }
 
-    /** 開下去之後會怎樣。from 是現在的價格。 */
+    /** 抵掉幾成。把 1 張當成 1 顆的人，看這一句就會發現。 */
+    static String covered(Exposure e) {
+        if (e.spot.signum() == 0) return "帳本裡沒有長期現貨，這是單純放空 " + Words.coins(e.hedged) + " 顆。";
+        double part = e.hedged.doubleValue() / e.spot.doubleValue();
+        return "長期現貨 " + Words.coins(e.spot) + " 顆，一共避險 " + Words.coins(e.hedged) + " 顆（"
+                + (part < 0.001 ? "不到 0.1%" : Words.percent(Math.round(part * 1000) / 1000.0)) + "），全部加起來" + net(e) + "。";
+    }
+
+    /** 開下去之後會怎樣。from 是現在的價格（補記以前開的單，不能從進場價算）；讀不到現價才用進場價。 */
     static List<Line> outcome(Exposure e, Hedge.Kind kind, BigDecimal from, BigDecimal closeAbove) {
         List<Line> out = new ArrayList<>();
+        out.add(new Line(covered(e), false));
         BigDecimal over = e.uncovered(), liq = e.liquidation(kind);
         if (over.signum() > 0) {
             out.add(new Line("空單比長期現貨多 " + Words.coins(over) + " 顆。多的不是避險，是放空，漲了會真的賠；這筆會永久標記「超過現貨」。", true));
+        }
+        if (e.pledged.subtract(e.spot).signum() > 0) {
+            out.add(new Line("押的幣共 " + Words.coins(e.pledged) + " 顆，比帳本裡的長期現貨多。多填了，強平價會算得太樂觀。", true));
         }
         if (liq == null) {
             out.add(new Line("強平價（估算）：押的幣夠多，漲多少都不會強平。沒算手續費和資金費。", false));
         } else {
             double up = liq.doubleValue() / from.doubleValue() - 1;
-            out.add(new Line("強平價（估算）：" + Words.price(liq.doubleValue()) + (up > 0 ? "，再漲 " + Words.percent(up) + " 就會到" : "，已經超過了")
+            if (up <= 0) out.add(new Line("現價已經超過強平價，這筆可能已經被強平，請到交易所確認。", true));
+            out.add(new Line("強平價（估算）：" + Words.price(liq.doubleValue()) + (up > 0 ? "，再漲 " + Words.percent(up) + " 就會到" : "")
                     + "。實際以交易所為準。", up <= 0.2));
             if (closeAbove == null) out.add(new Line("你沒填漲到多少就收掉。漲到強平價，押的會全部賠掉，避險也會消失。", true));
-            else if (closeAbove.compareTo(liq) >= 0) out.add(new Line("你填的收掉價比強平價高，還沒到就先被強平了。", true));
+            else if (closeAbove.compareTo(liq) >= 0) out.add(new Line(ABOVE_LIQUIDATION, true));
+            if (closeAbove != null && closeAbove.compareTo(from) <= 0) out.add(new Line("現價已經超過你填的收掉價。", true));
         }
         for (String s : new String[] {"0.7", "1.3", "2"}) {
             BigDecimal p = from.multiply(new BigDecimal(s));
@@ -86,7 +102,16 @@ final class HedgeText {
     static String closing(Ledger.HedgeClose c) {
         Hedge h = c.closed;
         BigDecimal pnl = h.pnl();
-        StringBuilder b = new StringBuilder("平掉 " + size(h) + "：");
+        StringBuilder b = new StringBuilder();
+        BigDecimal liq = c.liquidation;
+        if (!h.liquidated && liq != null && h.exit.compareTo(liq) >= 0) {
+            b.append("⚠ 這個價格已經超過估算的強平價 ").append(Words.price(liq.doubleValue()))
+                    .append("，通常早就被強平了。請確認「怎麼結束的」有沒有選對。\n");
+        } else if (h.liquidated && (liq == null || h.exit.compareTo(liq.multiply(new BigDecimal("0.9"))) < 0)) {
+            b.append("⚠ 照你記的保證金，").append(liq == null ? "這筆不會被強平" : "要漲到約 " + Words.price(liq.doubleValue()) + " 才會被強平")
+                    .append("。記成強平會把保證金全部算成賠掉，請再確認一次。\n");
+        }
+        b.append("平掉 ").append(size(h)).append("：");
         if (h.kind == Hedge.Kind.COIN) {
             b.append(pnl.signum() < 0 ? "▼ 賠 " : "▲ 賺 ").append(Words.coins(pnl.abs())).append(" 顆，約 ")
                     .append(LedgerWords.money(h.usdt(pnl, h.exit))).append("。長期現貨會從 ").append(Words.coins(c.spotBefore))

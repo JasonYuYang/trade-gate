@@ -190,6 +190,79 @@ public class JudgeTextTest {
         assertEquals("這個幣已經有空單，就不再叫人開", 0, m.app.board().openCount());
     }
 
+    private void hedge(String entry, String size, String margin, String above) {
+        tw.tradegate.core.ledger.HedgeRequest h = new tw.tradegate.core.ledger.HedgeRequest();
+        h.symbol = "BTCUSDT";
+        h.kind = tw.tradegate.core.ledger.Hedge.Kind.USDT;
+        h.entry = new java.math.BigDecimal(entry);
+        h.size = new java.math.BigDecimal(size);
+        h.margin = new java.math.BigDecimal(margin);
+        h.closeAbove = above == null ? null : new java.math.BigDecimal(above);
+        h.openedAt = m.now - 1000;
+        m.app.ledger().openHedge(h);
+    }
+
+    private tw.tradegate.core.ledger.OpenRequest request(tw.tradegate.rules.Strategy s, tw.tradegate.rules.Direction d,
+                                                         String entry, String stop, String qty) {
+        tw.tradegate.core.ledger.OpenRequest q = new tw.tradegate.core.ledger.OpenRequest();
+        q.symbol = "BTCUSDT";
+        q.strategy = s;
+        q.direction = d;
+        q.entry = new java.math.BigDecimal(entry);
+        q.stop = stop == null ? null : new java.math.BigDecimal(stop);
+        q.qty = new java.math.BigDecimal(qty);
+        q.equity = new java.math.BigDecimal("1000000");
+        q.risk = 0.005;
+        q.rewardRisk = 3.0;
+        q.openedAt = m.now - 2 * 86_400_000L;
+        return q;
+    }
+
+    private static String say(List<Face.Piece> all) {
+        StringBuilder b = new StringBuilder();
+        for (Face.Piece p : all) b.append(p.text()).append('|');
+        return b.toString();
+    }
+
+    /** 碰到止損和避險要處理常常同時發生，小工具兩件都要說。 */
+    @Test public void widgetsSayBothTheStopAndTheHedge() {
+        m.refresh();
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.LONG_TERM, tw.tradegate.rules.Direction.LONG, "90000", null, "2"));
+        hedge("80000", "1", "40000", "86000");
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.MID, tw.tradegate.rules.Direction.SHORT, "80000", "85000", "0.5"));
+        Board.Row r = m.row("BTCUSDT");
+        assertTrue(say(Face.brief(r)), say(Face.brief(r)).contains("照計畫該收掉避險空單") && say(Face.brief(r)).contains("止損 85,000"));
+        assertTrue(say(Face.tight(r, true)), say(Face.tight(r, true)).contains("止損和避險要處理"));
+    }
+
+    /** 首頁說「有 1 個幣可以開單」，清單和小工具就要找得到是哪個，並說先處理哪一件。 */
+    @Test public void openSignalIsNamedEvenWhenTheHedgeNeedsWork() {
+        m.trend.put("BTCUSDT", -1);
+        m.app.settings.setEquity(1_000_000.0);
+        m.refresh();
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.LONG_TERM, tw.tradegate.rules.Direction.LONG, "90000", null, "2"));
+        hedge("80000", "0.5", "40000", "86000");
+        Board b = m.app.board();
+        Board.Row r = m.row("BTCUSDT");
+        assertEquals("有 1 個幣可以開單", Words.today(b));
+        String want = "今天另有訊號：可開空。先處理好避險空單再看";
+        assertEquals("要處理", Tile.of(r, true).pill());
+        assertTrue(Tile.of(r, true).lines().toString().contains(want));
+        assertTrue(say(Face.brief(r)).contains(want));
+    }
+
+    /** 有長期現貨時，做空訊號「無法判斷」也不能被「持倉」蓋掉。 */
+    @Test public void unknownShortIsNotHiddenByLongTermSpot() {
+        m.trend.put("BTCUSDT", -1);
+        m.app.settings.setEquity(1_000_000.0);
+        m.futuresBlocked = true;
+        m.refresh();
+        assertEquals("無法判斷", Tile.of(m.row("BTCUSDT"), true).pill());
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.LONG_TERM, tw.tradegate.rules.Direction.LONG, "90000", null, "2"));
+        assertEquals("無法判斷", Tile.of(m.row("BTCUSDT"), true).pill());
+        assertTrue(Words.counts(m.app.board()), Words.counts(m.app.board()).contains("無法判斷 1"));
+    }
+
     @Test public void longTermSaysWhenToSell() {
         m.trend.put("BTCUSDT", 1);
         m.trend.put("ETHUSDT", -1);

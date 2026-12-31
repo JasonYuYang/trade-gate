@@ -73,6 +73,8 @@ final class LedgerJson {
                 .put("costRate", t.costRate.toPlainString()).put("equity", t.equity.toPlainString())
                 .put("stops", stops).put("violations", marks).put("note", t.note);
         if (!t.stops.isEmpty()) o.put("risk", plain(t.risk)).put("rewardRisk", plain(t.rewardRisk));
+        if (t.from != null) o.put("from", t.from);
+        if (t.hedge != null) o.put("hedge", t.hedge);
         if (!t.isOpen()) {
             o.put("exit", t.exit.toPlainString()).put("closedAt", t.closedAt.longValue())
                     .put("exitReason", t.exitReason.name());
@@ -85,6 +87,7 @@ final class LedgerJson {
                 .put("entry", h.entry.toPlainString()).put("size", h.size.toPlainString())
                 .put("margin", h.margin.toPlainString()).put("costRate", h.costRate.toPlainString())
                 .put("openedAt", h.openedAt).put("beyondSpot", h.beyondSpot).put("note", h.note);
+        if (h.from != null) o.put("from", h.from);
         if (h.face != null) o.put("face", h.face.toPlainString());
         if (h.closeAbove != null) o.put("closeAbove", h.closeAbove.toPlainString());
         if (h.funding.signum() > 0) o.put("fundingReceived", h.funding.toPlainString());
@@ -100,6 +103,7 @@ final class LedgerJson {
         f.id = text(o, "id");
         f.symbol = text(o, "symbol");
         if (f.id.trim().isEmpty() || !f.symbol.equals(Ledger.symbol(f.symbol))) throw bad("id or symbol");
+        if (o.has("from")) f.from = text(o, "from");
         f.kind = pick(Hedge.Kind.class, o, "kind");
         f.entry = decimal(o, "entry");
         f.size = decimal(o, "size");
@@ -212,6 +216,8 @@ final class LedgerJson {
         f.id = text(o, "id");
         f.symbol = text(o, "symbol");
         if (f.id.trim().isEmpty() || !f.symbol.equals(Ledger.symbol(f.symbol))) throw bad("id or symbol");
+        if (o.has("from")) f.from = text(o, "from");
+        if (o.has("hedge")) f.hedge = text(o, "hedge");
         f.strategy = pick(Strategy.class, o, "strategy");
         f.market = pick(Market.class, o, "market");
         f.direction = pick(Direction.class, o, "direction");
