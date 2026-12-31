@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import tw.tradegate.core.board.Board;
@@ -142,7 +143,13 @@ public class LedgerActivity extends BaseActivity {
 
         section("已出場（" + p.closed.size() + "）");
         if (p.closed.isEmpty()) content.addView(Ui.note(this, "還沒有出場的單。"), Ui.gap(this, 4));
-        for (int i = 0; i < Math.min(shown, p.closed.size()); i++) content.addView(closed(p.closed.get(i), p), Ui.gap(this, 8));
+        LinearLayout old = Ui.card(this);
+        old.setPadding(Ui.dp(this, 14), 0, 0, 0);
+        for (int i = 0; i < Math.min(shown, p.closed.size()); i++) {
+            if (i > 0) old.addView(Ui.hairline(this));
+            old.addView(closed(p.closed.get(i), p));
+        }
+        if (!p.closed.isEmpty()) content.addView(old, Ui.gap(this, 8));
         if (shown < p.closed.size()) {
             content.addView(Ui.button(this, "再看 " + Math.min(STEP, p.closed.size() - shown) + " 筆", false, () -> {
                 shown += STEP;
@@ -162,7 +169,7 @@ public class LedgerActivity extends BaseActivity {
         c.addView(LedgerUi.buttons(this,
                 Ui.button(this, "看備份", false, () -> startActivity(new Intent(this, TransferActivity.class))),
                 Ui.button(this, "用現在的帳本", false, () -> confirm("用現在的帳本繼續？",
-                        "請確認未結束的單都記回來了，不然額度會算錯。備份不會刪。",
+                        "請確認未結束的單都記回來了，不然額度會算錯。備份不會刪。", "用現在的",
                         () -> App.get(this).ledger().confirmLoss()))), Ui.gap(this, 10));
         return c;
     }
@@ -193,14 +200,16 @@ public class LedgerActivity extends BaseActivity {
         }
         c.addView(Ui.pair(this, "進場時間", LedgerWords.when(t.openedAt, p.now, zone)));
         extras(c, t, p);
-        View exit = act("出場", t, TradeActivity.CLOSE), note = act("備註", t, TradeActivity.NOTE);
+        // 今天要做的那一件用藍底
+        boolean leave = a != null && (a.action == StopAdvice.Action.EXIT_NOW || a.action == StopAdvice.Action.MAYBE_HIT);
+        View exit = act("出場", t, TradeActivity.CLOSE, leave), note = act("備註", t, TradeActivity.NOTE, false);
         c.addView(t.currentStop() == null ? LedgerUi.buttons(this, exit, note)
-                : LedgerUi.buttons(this, act("移動止損", t, TradeActivity.MOVE), exit, note), Ui.gap(this, 10));
+                : LedgerUi.buttons(this, act("移動止損", t, TradeActivity.MOVE, a != null && a.action == StopAdvice.Action.MOVE), exit, note), Ui.gap(this, 10));
         return c;
     }
 
-    private View act(String name, Trade t, String mode) {
-        View b = Ui.button(this, name, false, () -> startActivity(TradeActivity.on(this, mode, t.id)));
+    private View act(String name, Trade t, String mode, boolean primary) {
+        View b = Ui.button(this, name, primary, () -> startActivity(TradeActivity.on(this, mode, t.id)));
         b.setContentDescription(Words.base(t.symbol) + " " + name);
         return b;
     }
@@ -233,14 +242,14 @@ public class LedgerActivity extends BaseActivity {
         c.addView(Ui.pair(this, "已出場", s.count + " 筆（賺 " + s.wins + "、賠 " + s.losses
                 + (s.breakevens > 0 ? "、打平 " + s.breakevens : "") + "）"), Ui.gap(this, 4));
         c.addView(Ui.pair(this, "勝率", Words.percent(s.winRate)));
-        c.addView(LedgerUi.result(this, "合計 " + LedgerWords.money(s.pnl), s.pnl.signum()), Ui.gap(this, 4));
+        c.addView(Ui.pair(this, "賺賠合計", LedgerWords.money(s.pnl), LedgerUi.tone(s.pnl.signum())));
         if (s.averageR != null) {
-            c.addView(LedgerUi.result(this, "平均每筆 " + LedgerWords.r(s.averageR), (int) Math.signum(s.averageR)), Ui.gap(this, 4));
-            c.addView(LedgerUi.result(this, "倍數合計 " + LedgerWords.r(s.totalR), (int) Math.signum(s.totalR)), Ui.gap(this, 4));
+            c.addView(Ui.pair(this, "平均每筆", LedgerWords.r(s.averageR), LedgerUi.tone((int) Math.signum(s.averageR))));
+            c.addView(Ui.pair(this, "倍數合計", LedgerWords.r(s.totalR), LedgerUi.tone((int) Math.signum(s.totalR))));
         } else {
             c.addView(Ui.note(this, "長期沒有止損，不算「幾倍風險」。"), Ui.gap(this, 4));
         }
-        c.addView(Ui.pair(this, "目前回撤", Words.percent(s.drawdown)), Ui.gap(this, 4));
+        c.addView(Ui.pair(this, "目前回撤", Words.percent(s.drawdown)));
         c.addView(Ui.pair(this, "最大回撤", Words.percent(s.maxDrawdown)));
         c.addView(Ui.pair(this, "目前連虧", s.lossStreak + " 筆（最多 " + s.maxLossStreak + "）"));
         c.addView(Ui.pair(this, "違規", violations(s)));
@@ -261,15 +270,15 @@ public class LedgerActivity extends BaseActivity {
         c.addView(Ui.note(this, LedgerWords.thresholds(s.strategy, s.strict)), Ui.gap(this, 6));
         c.addView(Ui.note(this, LedgerWords.RESTART), Ui.gap(this, 6));
         App app = App.get(this);
-        c.addView(Ui.button(this, "我看過了，" + name + "重新開始", false, () -> confirm(name + "重新開始計算？", LedgerWords.RESTART,
+        c.addView(Ui.button(this, "我看過了，" + name + "重新開始", false, () -> confirm(name + "重新開始計算？", LedgerWords.RESTART, "重新開始",
                 () -> app.ledger().acknowledgeHalt(s.strategy, app.watchlist().symbols(), app.settings.risk()))),
                 Ui.gap(this, 10));
         return c;
     }
 
-    private void confirm(String title, String message, Runnable work) {
+    private void confirm(String title, String message, String yes, Runnable work) {
         new AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("先不要", null)
-                .setPositiveButton("確定", (d, i) -> load(() -> LedgerUi.change(this, work), error -> {
+                .setPositiveButton(yes, (d, i) -> load(() -> LedgerUi.change(this, work), error -> {
                     if (error != null) Toast.makeText(this, error, Toast.LENGTH_LONG).show();
                     build();
                 })).show();
@@ -278,9 +287,17 @@ public class LedgerActivity extends BaseActivity {
     // ---- 已出場 ----
 
     private LinearLayout closed(Trade t, Page p) {
-        LinearLayout c = Ui.card(this);
-        c.addView(Ui.heading(this, Words.base(t.symbol) + "　" + LedgerWords.kind(t)));
-        c.addView(LedgerUi.result(this, LedgerWords.result(t, t.exit), t.pnl().signum()), Ui.gap(this, 4));
+        LinearLayout c = Ui.column(this), head = Ui.row(this);
+        c.setPadding(0, Ui.dp(this, 4), Ui.dp(this, 14), Ui.dp(this, 12));
+        head.addView(Ui.heading(this, Words.base(t.symbol) + "　" + LedgerWords.kind(t)),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        TextView note = Ui.link(this, "備註", () -> startActivity(TradeActivity.on(this, TradeActivity.NOTE, t.id)));
+        note.setContentDescription(Words.base(t.symbol) + " 備註");
+        note.setPadding(Ui.dp(this, 8), 0, 0, 0);
+        note.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END);
+        head.addView(note);
+        c.addView(head);
+        c.addView(LedgerUi.result(this, LedgerWords.result(t, t.exit), t.pnl().signum()));
         c.addView(Ui.note(this, "進場 " + price(t.entry) + "　" + LedgerWords.when(t.openedAt, p.now, zone)), Ui.gap(this, 4));
         c.addView(Ui.note(this, "出場 " + price(t.exit) + "　" + LedgerWords.when(t.closedAt, p.now, zone)));
         c.addView(Ui.note(this, LedgerWords.exitReason(t.exitReason) + "・數量 " + t.qty.toPlainString()));
@@ -290,7 +307,6 @@ public class LedgerActivity extends BaseActivity {
                     + "・風險 " + Words.percent(t.risk)));
         }
         extras(c, t, p);
-        c.addView(act("備註", t, TradeActivity.NOTE), Ui.gap(this, 8));
         return c;
     }
 }

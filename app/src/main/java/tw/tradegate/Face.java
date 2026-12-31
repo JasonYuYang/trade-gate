@@ -46,6 +46,14 @@ final class Face {
         }
     }
 
+    /** 再擠也不縮到這麼小（dp）；使用者自己把字調得更小時照他的。 */
+    private static final float SMALLEST = 11;
+
+    static float size(Seg s, Measure m, float k) {
+        float full = m.dp(s.sp);
+        return Math.max(Math.min(SMALLEST, full), full * k);
+    }
+
     /** 不拆開的一小段，例如「可開」加「多」。 */
     static final class Piece {
         final List<Seg> segs;
@@ -60,13 +68,13 @@ final class Face {
 
         float width(Measure m, float k) {
             float w = icon == null ? 0 : icon(m, k) + ICON_GAP;
-            for (Seg s : segs) w += m.width(s.text, m.dp(s.sp) * k, s.bold);
+            for (Seg s : segs) w += m.width(s.text, size(s, m, k), s.bold);
             return w;
         }
 
         float height(Measure m, float k, float room) {
             float h = icon == null ? 0 : icon(m, k);
-            for (Seg s : segs) h = Math.max(h, m.height(s.text, m.dp(s.sp) * k, s.bold, room));
+            for (Seg s : segs) h = Math.max(h, m.height(s.text, size(s, m, k), s.bold, room));
             return h;
         }
 

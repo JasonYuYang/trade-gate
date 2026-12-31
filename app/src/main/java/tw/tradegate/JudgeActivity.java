@@ -332,7 +332,7 @@ public class JudgeActivity extends BaseActivity {
 
     private void details(Board.Row row, Model m, ZoneId zone) {
         details.removeAllViews();
-        TextView toggle = Ui.button(this, opened ? "收起計算用的數字 ▲" : "看計算用的數字和資料時間 ▼", false, () -> {
+        TextView toggle = Ui.opener(this, opened ? "收起計算用的數字" : "看計算用的數字和資料時間", opened, () -> {
             opened = !opened;
             details(row, m, zone);
         });

@@ -198,6 +198,7 @@ final class Widgets {
         int text = t.up() ? R.id.change_up : R.id.change_down;
         for (int id : new int[] {R.id.change_up, R.id.change_down}) v.setViewVisibility(id, fresh && id == text ? View.VISIBLE : View.GONE);
         v.setTextViewText(text, t.words());
+        v.setContentDescription(text, "近 30 天 " + t.words());
     }
 
     /** 每種顏色各有一塊，只顯示一塊：顏色寫在版面裡，切換深淺色才會跟著變。 */
@@ -281,7 +282,7 @@ final class Widgets {
             text = b;
         }
         t.setTextViewText(R.id.t, text);
-        t.setTextViewTextSize(R.id.t, TypedValue.COMPLEX_UNIT_DIP, m.dp(s.sp) * k);
+        t.setTextViewTextSize(R.id.t, TypedValue.COMPLEX_UNIT_DIP, Face.size(s, m, k));
         t.setViewPadding(R.id.t, px(c, left), 0, px(c, right), 0);
         return t;
     }

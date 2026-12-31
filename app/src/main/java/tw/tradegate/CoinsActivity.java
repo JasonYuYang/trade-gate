@@ -85,8 +85,11 @@ public class CoinsActivity extends BaseActivity {
         state.page = this;
         super.onCreate(saved);
         bar = Ui.column(this);
-        bar.setBackgroundColor(getColor(R.color.card));
-        bar.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+        bar.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {
+                new android.graphics.drawable.ColorDrawable(getColor(R.color.line)),
+                new android.graphics.drawable.InsetDrawable(new android.graphics.drawable.ColorDrawable(getColor(R.color.card)),
+                        0, Math.max(1, Ui.dp(this, 0.5f)), 0, 0)})); // 上緣一條細線，和後面的清單分開
+        bar.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
         bar.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ViewGroup root = (ViewGroup) scroll.getParent();
         root.addView(bar, root.indexOfChild(scroll) + 1, new LinearLayout.LayoutParams(
@@ -400,7 +403,7 @@ public class CoinsActivity extends BaseActivity {
         if (mine) {
             List<String> said = CoinsText.verdict(state.verdict);
             for (int i = 0; i < said.size(); i++) {
-                c.addView(i == 0 ? Ui.body(this, said.get(i)) : Ui.warn(this, "・" + said.get(i)), Ui.gap(this, 4));
+                c.addView(i == 0 ? Ui.body(this, said.get(i)) : Ui.bullet(Ui.warn(this, said.get(i))), Ui.gap(this, 4));
             }
             AddCheck.Verdict v = state.verdict;
             if (v.addable()) c.addView(Ui.button(this, "知道了，加入 " + h.base, true, () -> add(v)), Ui.gap(this, 8));
@@ -466,6 +469,9 @@ public class CoinsActivity extends BaseActivity {
         delete.setMinHeight(Ui.dp(this, 48));
         delete.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
         delete.setContentDescription("刪除 " + base);
+        delete.setMinWidth(Ui.dp(this, 48));
+        delete.setFocusable(true);
+        delete.setBackground(Ui.press(this, 10));
         delete.setOnClickListener(v -> remove(coin.symbol));
         c.addView(delete);
         TextView grip = Ui.text(this, "☰", 20, R.color.sub);

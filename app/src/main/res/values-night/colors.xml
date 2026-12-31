@@ -8,6 +8,10 @@
     <color name="btn">#2C2C2E</color>
     <!-- 可開用中性藍；紅綠只用在方向和漲跌，而且一定附文字 -->
     <color name="accent">#4DA3FF</color>
+    <!-- 目前分頁圖示後面的底色 -->
+    <color name="accent_soft">#17375A</color>
+    <!-- 輸入框的邊線：和白底至少 3:1，看得出哪裡可以填 -->
+    <color name="edge">#747479</color>
     <color name="on_accent">#000000</color>
     <color name="up">#30D158</color>
     <color name="down">#FF6961</color>
@@ -15,5 +19,4 @@
     <color name="warn">#FFB340</color>
     <!-- 舊資料的數字 -->
     <color name="old">#8E8E93</color>
-    <!-- 小工具清單裡的一塊 -->
 </resources>

@@ -25,11 +25,20 @@ public class HelpActivity extends BaseActivity {
             LinearLayout c = Ui.card(this);
             c.addView(Ui.heading(this, s.title()));
             for (int i = 0; i < s.lines().size(); i++) {
-                c.addView(Ui.body(this, s.lines().get(i)), Ui.gap(this, 8));
+                c.addView(Ui.body(this, term(s.lines().get(i))), Ui.gap(this, 8));
                 if (i + 1 == s.rowsAfter()) for (List<String> row : s.table()) c.addView(row(row, row == s.table().get(0)));
             }
             content.addView(c, Ui.gap(this, 10));
         }
+    }
+
+    /** 「名稱：說明」的名稱加粗，才找得到要查的那個詞。太長的是句子，不是名稱。 */
+    private static CharSequence term(String line) {
+        int end = line.indexOf('：');
+        if (end < 1 || end > 14 || end == line.length() - 1) return line;
+        android.text.SpannableString s = new android.text.SpannableString(line);
+        s.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, end, 0);
+        return s;
     }
 
     private LinearLayout row(List<String> cells, boolean head) {

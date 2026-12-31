@@ -1,0 +1,5 @@
+<!-- Android 12 起桌面自己有圓角大小，跟著它，才會和旁邊的小工具一樣 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/card" />
+    <corners android:radius="@android:dimen/system_app_widget_background_radius" />
+</shape>
