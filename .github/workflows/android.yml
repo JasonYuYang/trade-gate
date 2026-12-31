@@ -22,7 +22,7 @@ jobs:
       - name: Events file matches its generator
         run: python3 tools/calendar/make_events.py --check
       - name: Unit tests
-        run: ./gradlew :rules:test testDebugUnitTest --console=plain
+        run: ./gradlew :rules:test :core:test testDebugUnitTest --console=plain
       - name: Build
         run: ./gradlew assembleDebug --console=plain
       - name: Lint
@@ -40,4 +40,5 @@ jobs:
           name: reports
           path: |
             rules/build/reports/tests/
+            core/build/reports/tests/
             app/build/reports/lint-results-debug.html
