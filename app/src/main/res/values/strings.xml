@@ -26,4 +26,14 @@
     <string name="sample_today">有 1 個幣可以開單</string>
     <string name="sample_act">要處理</string>
     <string name="sample_open_long">可開多</string>
+    <string name="sample_btc_price">65,000</string>
+    <string name="sample_btc_change" formatted="false">+6.4%</string>
+    <string name="sample_sol_price">160.00</string>
+    <string name="sample_sol_change" formatted="false">+9.8%</string>
+    <string name="sample_bnb_price">580.00</string>
+    <string name="sample_bnb_change" formatted="false">−3.1%</string>
+
+    <!-- 大尺寸清單上面的欄名 -->
+    <string name="col_trend">近 30 天</string>
+    <string name="col_price">現貨價</string>
 </resources>

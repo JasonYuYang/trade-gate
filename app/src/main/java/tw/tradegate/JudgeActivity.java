@@ -20,6 +20,7 @@ import tw.tradegate.core.board.Plan;
 import tw.tradegate.core.board.StopAdvice;
 import tw.tradegate.core.board.Words;
 import tw.tradegate.rules.CoinCheck;
+import tw.tradegate.rules.LongTerm;
 import tw.tradegate.rules.Strategy;
 
 import java.time.ZoneId;
@@ -256,8 +257,7 @@ public class JudgeActivity extends BaseActivity {
         }
         ZoneId zone = ZoneId.systemDefault();
         String status = Words.status(m.board, m.busy, zone);
-        verdicts.addView(Words.statusIsWarning(m.board, m.busy) ? Ui.warn(this, status) : Ui.note(this, status));
-        verdicts.addView(Ui.button(this, "↻ 更新", false, () -> Updates.now(this, null)), Ui.gap(this, 8));
+        verdicts.addView(Ui.status(this, status, Words.statusIsWarning(m.board, m.busy)));
         if (!row.check.tested) {
             LinearLayout c = Ui.card(this);
             c.addView(Ui.warn(this, Words.UNTESTED));
@@ -273,11 +273,12 @@ public class JudgeActivity extends BaseActivity {
         }
         for (Plan p : List.of(row.mid, row.shortTerm)) {
             if (JudgeText.shown(symbol, p.strategy)) {
-                verdict(Words.strategy(p.strategy) + "：" + Words.verdict(p), p.canOpen(), Words.explain(row, p));
+                verdict(Words.strategy(p.strategy), Words.verdict(p), Tile.kind(p), Words.explain(row, p));
             }
         }
         if (JudgeText.shown(symbol, Strategy.LONG_TERM)) {
-            verdict("長期：" + JudgeText.longVerdict(row), false, JudgeText.longReasons(row, m.equity));
+            verdict("長期", JudgeText.longVerdict(row),
+                    row.longAdvice == LongTerm.Advice.SELL_ALL ? Tile.Kind.ACT : Tile.Kind.CALM, JudgeText.longReasons(row, m.equity));
         }
         orders(m, row, zone);
         details(row, m, zone);
@@ -302,12 +303,13 @@ public class JudgeActivity extends BaseActivity {
         details.addView(c, Ui.gap(this, 10));
     }
 
-    private void verdict(String head, boolean open, List<String> reasons) {
+    private void verdict(String head, String result, Tile.Kind kind, List<String> reasons) {
         LinearLayout c = Ui.card(this);
-        TextView h = Ui.heading(this, head);
-        if (open) h.setTextColor(getColor(R.color.accent));
-        c.addView(h);
-        for (String s : reasons) c.addView(Ui.body(this, "・" + s), Ui.gap(this, 3));
+        LinearLayout top = Ui.row(this);
+        top.addView(Ui.heading(this, head), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        top.addView(Ui.pill(this, result, kind));
+        c.addView(top);
+        for (String s : reasons) c.addView(Ui.body(this, s), Ui.gap(this, 6));
         verdicts.addView(c, Ui.gap(this, 10));
     }
 

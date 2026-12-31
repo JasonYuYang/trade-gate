@@ -118,6 +118,8 @@ final class Widgets {
         boolean list = large && l.message.isEmpty();
         rv.setViewVisibility(R.id.list, list ? View.VISIBLE : View.GONE);
         rv.setViewVisibility(R.id.body, list ? View.GONE : View.VISIBLE);
+        // 有走勢和價格時才需要欄名
+        rv.setViewVisibility(R.id.cols, list && fresh(s) && !big(c) && w >= TREND_WIDTH ? View.VISIBLE : View.GONE);
         if (list) {
             list(c, rv, id, s, w);
             return rv;
@@ -146,7 +148,7 @@ final class Widgets {
             RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder()
                     .setViewTypeCount(1).setHasStableIds(false);
             long i = 0;
-            for (Board.Row r : Face.list(s)) items.addItem(i++, item(c, r, fresh(s)));
+            for (Board.Row r : Face.list(s)) items.addItem(i++, item(c, r, fresh(s), w));
             rv.setRemoteAdapter(R.id.list, items.build());
         } else {
             // 寬度寫進 data，不同小工具、不同寬度才會各有一份
@@ -155,16 +157,25 @@ final class Widgets {
         }
     }
 
-    static RemoteViews item(Context c, Board.Row r, boolean fresh) {
+    /** 比這窄就不畫走勢，把位置留給字。 */
+    private static final float TREND_WIDTH = 300;
+
+    private static boolean big(Context c) {
+        return c.getResources().getConfiguration().fontScale >= 1.3f;
+    }
+
+    static RemoteViews item(Context c, Board.Row r, boolean fresh, float width) {
         Tile t = Tile.of(r, fresh);
         // 字放大時，結論和價格改放在代號下面，才不會把代號擠掉
-        boolean big = c.getResources().getConfiguration().fontScale >= 1.3f;
+        boolean big = big(c);
         RemoteViews v = new RemoteViews(c.getPackageName(), big ? R.layout.tile_big : R.layout.tile);
         v.setImageViewResource(R.id.icon, CoinIcon.id(c, t.base()));
         v.setTextViewText(R.id.name, t.base());
         v.setTextViewText(R.id.price, t.price());
         v.setViewVisibility(R.id.price, t.price() == null ? View.GONE : View.VISIBLE);
-        pill(v, R.id.pill_open, t, Tile.Kind.OPEN);
+        if (!big) trend(c, v, width >= TREND_WIDTH ? t.trend() : null, fresh);
+        pill(v, R.id.pill_long, t, Tile.Kind.LONG);
+        pill(v, R.id.pill_short, t, Tile.Kind.SHORT);
         pill(v, R.id.pill_act, t, Tile.Kind.ACT);
         pill(v, R.id.pill_calm, t, Tile.Kind.CALM);
         v.removeAllViews(R.id.lines);
@@ -175,6 +186,18 @@ final class Widgets {
         }
         v.setOnClickFillInIntent(R.id.item, new Intent().putExtra(MainActivity.EXTRA_SYMBOL, r.symbol()));
         return v;
+    }
+
+    /** 舊資料只畫灰線，不寫漲跌：和價格一樣，這裡沒有地方寫它是幾點的。 */
+    private static void trend(Context c, RemoteViews v, Trend t, boolean fresh) {
+        v.setViewVisibility(R.id.trend, t == null ? View.GONE : View.VISIBLE);
+        if (t == null) return;
+        int on = !fresh ? R.id.spark_old : t.up() ? R.id.spark_up : R.id.spark_down;
+        for (int id : new int[] {R.id.spark_up, R.id.spark_down, R.id.spark_old}) v.setViewVisibility(id, id == on ? View.VISIBLE : View.GONE);
+        v.setImageViewBitmap(on, t.draw(Math.min(2, c.getResources().getDisplayMetrics().density)));
+        int text = t.up() ? R.id.change_up : R.id.change_down;
+        for (int id : new int[] {R.id.change_up, R.id.change_down}) v.setViewVisibility(id, fresh && id == text ? View.VISIBLE : View.GONE);
+        v.setTextViewText(text, t.words());
     }
 
     /** 每種顏色各有一塊，只顯示一塊：顏色寫在版面裡，切換深淺色才會跟著變。 */
@@ -268,7 +291,6 @@ final class Widgets {
             case INK: return R.layout.t_ink;
             case OLD: return R.layout.t_old;
             case WARN: return R.layout.t_warn;
-            case ACCENT: return R.layout.t_accent;
             case UP: return R.layout.t_up;
             case DOWN: return R.layout.t_down;
             default: return R.layout.t_sub;

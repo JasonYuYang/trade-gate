@@ -3,15 +3,19 @@
     android:id="@+id/item"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:paddingBottom="6dp">
+    android:orientation="vertical">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/line" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/tile_bg"
         android:orientation="vertical"
-        android:padding="10dp">
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -21,8 +25,8 @@
 
             <ImageView
                 android:id="@+id/icon"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:importantForAccessibility="no" />
 
             <LinearLayout
@@ -32,61 +36,15 @@
                 android:layout_weight="1"
                 android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/name"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/ink"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/price"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/sub"
-                    android:textSize="13sp" />
+                <TextView style="@style/TileName" android:id="@+id/name" />
+                <TextView style="@style/TilePrice" android:id="@+id/price" />
             </LinearLayout>
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/pill_open"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textColor="@color/on_accent"
-            android:textSize="13sp"
-            android:background="@drawable/pill_open"
-            android:paddingStart="10dp"
-            android:paddingTop="3dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="3dp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-        <TextView
-            android:id="@+id/pill_act"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textColor="@color/card"
-            android:textSize="13sp"
-            android:background="@drawable/pill_act"
-            android:paddingStart="10dp"
-            android:paddingTop="3dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="3dp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-        <TextView
-            android:id="@+id/pill_calm"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textColor="@color/ink"
-            android:textSize="13sp"
-            android:background="@drawable/pill_calm"
-            android:paddingStart="10dp"
-            android:paddingTop="3dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="3dp"
-            android:textStyle="bold" />
+        <TextView style="@style/TilePill" android:id="@+id/pill_long" android:visibility="gone" android:background="@drawable/pill_long" />
+        <TextView style="@style/TilePill" android:id="@+id/pill_short" android:visibility="gone" android:background="@drawable/pill_short" />
+        <TextView style="@style/TilePill" android:id="@+id/pill_act" android:visibility="gone" android:background="@drawable/pill_act" />
+        <TextView style="@style/TilePill" android:id="@+id/pill_calm" android:textColor="@color/ink" android:visibility="gone" android:background="@drawable/pill_calm" />
 
         <LinearLayout
             android:id="@+id/lines"

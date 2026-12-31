@@ -20,7 +20,7 @@ import java.util.List;
  */
 final class Face {
     /** 顏色的意思，不是顏色本身。UP、DOWN 只給「多」「空」用。 */
-    enum Tone { INK, SUB, OLD, WARN, ACCENT, UP, DOWN }
+    enum Tone { INK, SUB, OLD, WARN, UP, DOWN }
 
     interface Measure {
         /** 使用者的字體大小下，sp 是幾 dp。 */
@@ -147,14 +147,10 @@ final class Face {
 
     // ---- 文字 ----
 
-    /** 可開是藍色，只有「多」「空」一個字用紅綠。 */
+    /** 可開多是綠、可開空是紅；藍色只給能按的東西。 */
     static Piece verdict(Plan p) {
         String v = Words.verdict(p);
-        if (p.canOpen()) {
-            int cut = v.length() - 1;
-            return new Piece(new Seg(v.substring(0, cut), Tone.ACCENT, true, VERDICT),
-                    new Seg(v.substring(cut), p.signal.direction == Direction.SHORT ? Tone.DOWN : Tone.UP, true, VERDICT));
-        }
+        if (p.canOpen()) return one(v, p.signal.direction == Direction.SHORT ? Tone.DOWN : Tone.UP, true, VERDICT);
         return one(v, p.verdict == Plan.Verdict.UNKNOWN ? Tone.WARN
                 : p.verdict == Plan.Verdict.NO_DATA ? Tone.OLD : Tone.INK, true, VERDICT);
     }

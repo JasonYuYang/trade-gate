@@ -59,12 +59,12 @@ abstract class BaseActivity extends Activity {
             }
             return in;
         });
-        TextView t = Ui.text(this, title(), 20, R.color.ink);
+        TextView t = Ui.text(this, title(), 28, R.color.ink);
         t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        t.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 8));
+        t.setPadding(Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 8));
         root.addView(t);
         content = Ui.column(this);
-        content.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 24));
+        content.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), Ui.dp(this, 24));
         scroll = new ScrollView(this);
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));

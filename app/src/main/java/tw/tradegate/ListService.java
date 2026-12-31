@@ -44,7 +44,7 @@ public class ListService extends RemoteViewsService {
             List<RemoteViews> out = new ArrayList<>();
             try {
                 Face.Source s = source.get();
-                for (Board.Row r : Face.list(s)) out.add(Widgets.item(c, r, Widgets.fresh(s)));
+                for (Board.Row r : Face.list(s)) out.add(Widgets.item(c, r, Widgets.fresh(s), width));
                 if (s.message() != null) out.add(Widgets.itemText(c, s.message()));
             } catch (RuntimeException e) {
                 Log.w("trade-gate", "cannot build list", e);

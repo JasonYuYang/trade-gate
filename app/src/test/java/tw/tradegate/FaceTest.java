@@ -152,7 +152,35 @@ public class FaceTest {
         assertTrue(line(Face.tight(pepe, false)).contains("未回測"));
     }
 
-    /** 可開是藍色；紅綠只在「多」「空」那個字上。 */
+    /** 走勢：剛好 30 天的漲跌；不足 30 天或中間缺一天就不畫。 */
+    @Test
+    public void trendNeedsThirtyUnbrokenDays() {
+        List<tw.tradegate.core.data.Candle> daily = row(Scene.normal(), "SOLUSDT").coin.daily.value;
+        int n = daily.size();
+        double first = daily.get(n - 31).bar.close, last = daily.get(n - 1).bar.close;
+        assertEquals(last / first - 1, Trend.of(daily).change(), 1e-12);
+        assertNotNull(Trend.of(daily.subList(n - 31, n)));
+        assertNull(Trend.of(daily.subList(n - 30, n)));
+        List<tw.tradegate.core.data.Candle> gap = new ArrayList<>(daily);
+        gap.remove(n - 5);
+        assertNull(Trend.of(gap));
+        assertNull(Trend.of(null));
+        assertEquals("+5.2%", new Trend(new double[] {100, 105.2}).words());
+        assertEquals("−3.1%", new Trend(new double[] {100, 96.9}).words());
+        assertEquals("0.0%", new Trend(new double[] {100, 99.99}).words());
+    }
+
+    /** 止損的話要寫得下：好幾筆要處理時不畫走勢，舊資料的持倉也不畫。 */
+    @Test
+    public void trendGivesWayToStops() {
+        assertNull(Tile.of(row(Scene.held(), "BTCUSDT"), true).trend());
+        assertNotNull(Tile.of(row(Scene.held(), "SOLUSDT"), true).trend());
+        assertNull(Tile.of(row(Scene.held(), "SOLUSDT"), false).trend());
+        assertEquals(Tile.Kind.SHORT, Tile.of(row(Scene.normal(), "BTCUSDT"), true).kind());
+        assertEquals(Tile.Kind.LONG, Tile.of(row(Scene.normal(), "SOLUSDT"), true).kind());
+    }
+
+    /** 可開多是綠、可開空是紅，顏色一定跟著寫明方向的字。 */
     @Test
     public void colours() {
         List<Face.Seg> all = new ArrayList<>();
@@ -163,9 +191,9 @@ public class FaceTest {
         for (Face.Seg s : all) {
             if (s.tone == Face.Tone.UP) up++;
             if (s.tone == Face.Tone.DOWN) down++;
-            if (s.tone == Face.Tone.UP) assertEquals("多", s.text);
-            if (s.tone == Face.Tone.DOWN) assertEquals("空", s.text);
-            if (s.text.contains("可開")) assertEquals(Face.Tone.ACCENT, s.tone);
+            if (s.tone == Face.Tone.UP) assertTrue(s.text, s.text.endsWith("多"));
+            if (s.tone == Face.Tone.DOWN) assertTrue(s.text, s.text.endsWith("空"));
+            if (s.text.contains("可開")) assertTrue(s.tone == Face.Tone.UP || s.tone == Face.Tone.DOWN);
         }
         assertTrue(up > 0 && down > 0);
     }

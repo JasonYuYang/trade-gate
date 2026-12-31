@@ -16,5 +16,4 @@
     <!-- 舊資料的數字 -->
     <color name="old">#8E8E93</color>
     <!-- 小工具清單裡的一塊 -->
-    <color name="tile">#2A2A2D</color>
 </resources>

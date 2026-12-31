@@ -99,6 +99,36 @@ final class Ui {
         return t;
     }
 
+    /** 結論的小標籤，顏色和小工具一樣。 */
+    static TextView pill(Context c, CharSequence s, Tile.Kind kind) {
+        boolean calm = kind == Tile.Kind.CALM;
+        TextView t = text(c, s, 13, calm ? R.color.ink : R.color.card);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(c, 8), dp(c, 2), dp(c, 8), dp(c, 2));
+        t.setBackground(round(c, kind == Tile.Kind.LONG ? R.color.up : kind == Tile.Kind.SHORT ? R.color.down
+                : calm ? R.color.line : R.color.warn, 6));
+        return t;
+    }
+
+    /** 同一塊裡兩列之間的細線。 */
+    static View hairline(Context c) {
+        View v = new View(c);
+        v.setBackgroundColor(c.getColor(R.color.line));
+        v.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 0.5f))));
+        return v;
+    }
+
+    /** 更新時間，右邊是更新鈕。 */
+    static LinearLayout status(Context c, String words, boolean warning) {
+        LinearLayout l = row(c);
+        l.addView(warning ? warn(c, words) : note(c, words),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView b = button(c, "↻ 更新", false, () -> Updates.now(c, null));
+        b.setTextColor(c.getColor(R.color.accent));
+        l.addView(b);
+        return l;
+    }
+
     /** 左邊名稱、右邊數字的一行。 */
     static LinearLayout pair(Context c, CharSequence name, CharSequence value) {
         LinearLayout l = row(c);

@@ -169,7 +169,7 @@ public class PagesTest {
             settle();
             String s = all(c.get());
             assertTrue(s, s.contains(JudgeText.STOP_REMINDER) && s.contains(JudgeText.REALITY));
-            assertTrue(s, s.contains("短期：") && s.contains("長期："));
+            assertTrue(s, s.contains("中期") && s.contains("短期") && s.contains("長期"));
         }
     }
 

@@ -70,11 +70,27 @@
             android:textSize="14sp" />
     </LinearLayout>
 
+    <!-- 欄位寬度要和 tile.xml 一致 -->
+    <LinearLayout
+        android:id="@+id/cols"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="end"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="2dp"
+        android:visibility="gone">
+
+        <TextView style="@style/TileHead" android:text="@string/col_trend" />
+
+        <TextView style="@style/TileHead" android:layout_width="60dp" android:layout_marginStart="8dp" android:gravity="end" android:text="@string/col_price" />
+    </LinearLayout>
+
     <ListView
         android:id="@+id/list"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="6dp"
         android:layout_marginBottom="4dp"
         android:layout_weight="1"
         android:divider="@null"
