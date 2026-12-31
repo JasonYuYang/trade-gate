@@ -29,11 +29,41 @@ jobs:
         run: ./gradlew assembleDebug --console=plain
       - name: Lint
         run: ./gradlew lintDebug --console=plain
+      - name: Build with the fixed key
+        id: signed
+        # 金鑰只給這一步。fork 來的 PR 拿不到 Secrets，就只有下面的 debug 版
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          set -o pipefail
+          if [ -z "$SIGNING_KEYSTORE_BASE64" ] && [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::notice::沒有設定固定金鑰，只產出臨時金鑰的 debug 版（docs/signing.md）"
+            exit 0
+          fi
+          if [ -z "$SIGNING_KEYSTORE_BASE64" ] || [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::error::SIGNING_KEYSTORE_BASE64 和 SIGNING_PASSWORD 要兩個都設定"
+            exit 1
+          fi
+          export SIGNING_KEYSTORE="$RUNNER_TEMP/trade-gate.p12"
+          trap 'rm -f "$SIGNING_KEYSTORE"' EXIT
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$SIGNING_KEYSTORE"
+          ./gradlew assembleRelease --console=plain
+          # 指紋每次都要一樣，不一樣就蓋不過舊版
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs \
+            app/build/outputs/apk/release/app-release.apk | grep 'SHA-256' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: steps.signed.outputs.ready == 'true'
+        with:
+          name: trade-gate-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.signed.outputs.ready != 'true'
         with:
           name: trade-gate-debug-apk
-          # CI 用臨時的 debug 金鑰簽，不是正式簽章；簽章金鑰不進 repo
+          # 臨時的 debug 金鑰，每次不同
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
