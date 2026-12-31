@@ -19,6 +19,8 @@ public final class Plan {
     public final List<Limits.Block> blocks;
     /** 有訊號、需要現價，但沒有這根收盤之後的價格（合約常見）：倉位和「不追」都無法判斷。 */
     public final boolean priceMissing;
+    /** 帳本讀不到：不知道有沒有持倉、額度剩多少、有沒有停手。 */
+    public final boolean ledgerMissing;
     /** 用來算的現價；沒有是 null。 */
     public final Double price;
     /** 減半後的風險%。 */
@@ -27,12 +29,13 @@ public final class Plan {
     public final Allocator.Slot slot;
 
     Plan(Strategy strategy, CoinCheck.Signal signal, Verdict verdict, List<Limits.Block> blocks,
-         boolean priceMissing, Double price, double risk, Allocator.Slot slot) {
+         boolean priceMissing, boolean ledgerMissing, Double price, double risk, Allocator.Slot slot) {
         this.strategy = strategy;
         this.signal = signal;
         this.verdict = verdict;
         this.blocks = blocks;
         this.priceMissing = priceMissing;
+        this.ledgerMissing = ledgerMissing;
         this.price = price;
         this.risk = risk;
         this.slot = slot;

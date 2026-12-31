@@ -12,13 +12,18 @@ import tw.tradegate.core.board.Busy;
 import tw.tradegate.core.data.CalendarStore;
 import tw.tradegate.core.data.CoinStore;
 import tw.tradegate.core.data.Snapshot;
+import tw.tradegate.core.ledger.Ledger;
+import tw.tradegate.core.ledger.Stats;
+import tw.tradegate.core.ledger.StopDuty;
 import tw.tradegate.core.watch.Watchlist;
+import tw.tradegate.rules.Strategy;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /** 把 core 接到手機上：儲存、時鐘、網路。整個行程共用一份。 */
 final class App {
@@ -76,14 +81,41 @@ final class App {
         return new Watchlist(kv);
     }
 
-    /** 帳本給看板的東西。第 5 階段接上真的帳本。 */
+    Ledger ledger() {
+        return new Ledger(kv, clock);
+    }
+
+    /**
+     * 帳本給看板的東西。讀不到、版本太新、或壞掉後使用者還沒確認，都回「讀不到」，
+     * 不能當成沒有持倉：那樣會說可開。
+     */
     Board.Book book() {
-        return Board.Book.none(settings.equity());
+        Double equity = settings.equity();
+        try {
+            Ledger l = ledger();
+            if (l.lossUnconfirmed()) return Board.Book.unreadable(equity);
+            List<String> coins = watchlist().symbols();
+            double risk = settings.risk();
+            return new Board.Book(l.holdings(), l.account(equity), l.stats(Strategy.MID, coins, risk).level,
+                    l.stats(Strategy.SHORT, coins, risk).level, l.stats(Strategy.LONG_TERM, coins, risk).level);
+        } catch (RuntimeException e) {
+            android.util.Log.w("trade-gate", "ledger unreadable", e);
+            return Board.Book.unreadable(equity);
+        }
     }
 
     /** 今天的看板。只讀手機上存的，不連網路；要在背景執行緒呼叫（要解析 K 棒）。 */
     Board board() {
-        return Board.build(Snapshot.load(store, calendar, watchlist().symbols()), settings, book());
+        Board b = Board.build(Snapshot.load(store, calendar, watchlist().symbols()), settings, book());
+        // 放在這裡：小工具和每一頁都經過，「叫使用者移過止損」和「期限到了沒移」才都記得到。只寫帳本，不會觸發重畫
+        if (b.ledgerReadable) {
+            try {
+                new StopDuty(kv, clock, ledger()).sync(b);
+            } catch (RuntimeException e) {
+                android.util.Log.w("trade-gate", "stop check failed", e);
+            }
+        }
+        return b;
     }
 
     Busy.State busyState() {

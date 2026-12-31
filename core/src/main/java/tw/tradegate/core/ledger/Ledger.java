@@ -1,0 +1,485 @@
+package tw.tradegate.core.ledger;
+
+import tw.tradegate.core.Clock;
+import tw.tradegate.core.Holding;
+import tw.tradegate.core.Kv;
+import tw.tradegate.core.ledger.LedgerException.Code;
+import tw.tradegate.rules.Allocator;
+import tw.tradegate.rules.Direction;
+import tw.tradegate.rules.DrawdownLines;
+import tw.tradegate.rules.Gate;
+import tw.tradegate.rules.Limits;
+import tw.tradegate.rules.Market;
+import tw.tradegate.rules.RuleConfig;
+import tw.tradegate.rules.Strategy;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * 模擬帳本。
+ *
+ * - 填錯的（止損在錯的一側、幣不能做）丟 LedgerException，不寫入；違反規則但真的做了的照記，並標違規。
+ * - 每個動作都重新從儲存讀，不在記憶體留一份：App 和小工具各有一個 Ledger，留著就會互相蓋掉。
+ * - 不看觀察清單：幣從清單刪掉，歷史還在。
+ * - 分批出場不支援，一筆就是全進全出。
+ */
+public final class Ledger {
+    static final String KEY = "ledger", BACKUP_KEY = "ledger.broken", ACK_KEY = "ledger.ack";
+    /** 西元 2100 年，擋掉把秒或微秒當毫秒之類的時間。 */
+    static final long MAX_TIME = 4_102_444_800_000L;
+    /** 匯入時容許別支手機的時鐘快這麼多。 */
+    static final long IMPORT_SKEW_MS = 5 * 60_000L;
+    private static final double EPS = 1e-12;
+    /** 同一個程序裡的所有 Ledger 共用，讀、改、寫要一次做完。 */
+    private static final Object LOCK = new Object();
+
+    private final Kv kv;
+    private final Clock clock;
+
+    public Ledger(Kv kv, Clock clock) {
+        this.kv = kv;
+        this.clock = clock;
+    }
+
+    // ── 讀 ──
+
+    /** 全部的單，照記錄的順序。 */
+    public List<Trade> trades() {
+        return Collections.unmodifiableList(load().trades);
+    }
+
+    /** 沒有這筆就回 null。 */
+    public Trade trade(String id) {
+        Book b = load();
+        int i = b.indexOf(id);
+        return i < 0 ? null : b.trades.get(i);
+    }
+
+    /** 確認停手的紀錄，舊的在前。 */
+    public List<HaltReset> haltResets() {
+        return Collections.unmodifiableList(load().resets);
+    }
+
+    /** 未結束的單。長期的 stop 是 NaN、risk 是 0。 */
+    public List<Holding> holdings() {
+        List<Holding> out = new ArrayList<>();
+        for (Trade t : load().trades) if (t.isOpen()) out.add(t.holding());
+        return out;
+    }
+
+    /** 給 Allocator 用。equity 是現在的總資金，還沒填就給 null。 */
+    public Allocator.Account account(Double equity) {
+        return account(load(), equity);
+    }
+
+    private static Allocator.Account account(Book b, Double equity) {
+        Allocator.Account a = new Allocator.Account();
+        a.equity = equity;
+        BigDecimal cash = BigDecimal.ZERO, futures = BigDecimal.ZERO;
+        for (Trade t : b.trades) {
+            if (!t.isOpen()) continue;
+            a.openRisk += t.occupiedRisk();
+            cash = cash.add(t.cashUsed());
+            if (t.market == Market.FUTURES) futures = futures.add(t.notional());
+            a.heldSymbols.add(t.symbol);
+        }
+        a.cashUsed = cash.doubleValue();
+        a.futuresNotionalUsed = futures.doubleValue();
+        return a;
+    }
+
+    /**
+     * @param strategy  null 表示全部合計（沒有停手線）
+     * @param watchlist 現在的觀察清單，決定中期用哪組門檻
+     * @param risk      使用者設定的單筆風險，減半之前
+     */
+    public Stats stats(Strategy strategy, Collection<String> watchlist, double risk) {
+        Book b = load();
+        return new Stats(strategy, b.trades, b.resets, watchlist, risk);
+    }
+
+    // ── 改 ──
+
+    /** 開一筆。違規記在回傳的 Trade.violations。 */
+    public Trade open(OpenRequest q) {
+        synchronized (LOCK) {
+            Book b = load();
+            Trade t = draft(b, q);
+            b.trades.add(t);
+            save(b);
+            return t;
+        }
+    }
+
+    /** 只檢查、不寫入：回傳的 violations 就是現在記下去會有的違規。不能記的一樣丟例外。 */
+    public Trade previewOpen(OpenRequest q) {
+        return draft(load(), q);
+    }
+
+    private Trade draft(Book b, OpenRequest q) {
+        Trade.Fields f = new Trade.Fields();
+        f.symbol = symbol(q.symbol);
+        f.strategy = need(q.strategy, "strategy");
+        f.direction = need(q.direction, "direction");
+        f.market = Market.of(f.strategy, f.symbol, f.direction);
+        if (f.market == null || (q.market != null && q.market != f.market)) {
+            throw new LedgerException(Code.MARKET_NOT_ALLOWED, f.strategy + " " + f.symbol + " " + f.direction);
+        }
+        f.entry = Decimals.positive(q.entry, "entry");
+        f.qty = Decimals.positive(q.qty, "qty");
+        f.equity = Decimals.positive(q.equity, "equity");
+        f.costRate = Decimals.positive(BigDecimal.valueOf(f.market.cost()), "cost");
+        f.openedAt = past(q.openedAt, 1);
+        f.note = q.note == null ? "" : q.note;
+        f.id = UUID.randomUUID().toString();
+        boolean longTerm = f.strategy == Strategy.LONG_TERM;
+        if (longTerm) {
+            if (q.stop != null) throw new LedgerException(Code.STOP_NOT_APPLICABLE, "long term has no stop");
+        } else {
+            BigDecimal stop = Decimals.positive(q.stop, "stop");
+            if (wrongSide(f.direction, f.entry, stop)) throw new LedgerException(Code.STOP_WRONG_SIDE, "stop");
+            f.stops.add(new Trade.StopMove(stop, f.openedAt));
+            f.risk = Decimals.positive(Limits.effectiveRisk(q.risk, q.gate == Gate.Decision.HALF), "risk");
+            if (q.risk > 1) throw new LedgerException(Code.BAD_NUMBER, "risk");
+            f.rewardRisk = Decimals.positive(need(q.rewardRisk, "rewardRisk"), "rewardRisk");
+        }
+        Trade t = new Trade(f);
+        if (b.coinTaken(t)) throw new LedgerException(Code.ALREADY_OPEN, t.symbol);
+        for (Violation.Kind k : breaches(q, t, account(b, null))) f.violations.add(new Violation(k, f.openedAt));
+        return new Trade(f);
+    }
+
+    private static List<Violation.Kind> breaches(OpenRequest q, Trade t, Allocator.Account before) {
+        List<Violation.Kind> out = new ArrayList<>();
+        double equity = t.equity.doubleValue();
+        boolean noCash = t.cashUsed().doubleValue() + before.cashUsed > equity * (1 + EPS);
+        if (t.strategy == Strategy.LONG_TERM) {
+            // 守門、風險額度、盈虧比都是中、短期的規則
+            if (noCash) out.add(Violation.Kind.INSUFFICIENT_FUNDS);
+            return out;
+        }
+        if (q.gate == Gate.Decision.NO_OPEN) out.add(Violation.Kind.GATE_NO_OPEN);
+        if (q.gate == null || q.gate == Gate.Decision.UNKNOWN) out.add(Violation.Kind.GATE_UNKNOWN);
+        if (q.allocation == Allocator.Outcome.STOP_PASSED) out.add(Violation.Kind.STOP_PASSED);
+
+        Limits.Input in = new Limits.Input();
+        in.strategy = t.strategy;
+        in.risk = q.risk;
+        in.rewardRisk = t.rewardRisk;
+        in.stop = t.initialStop().doubleValue();
+        if (q.signalClose != null) {
+            in.signalClose = Decimals.positive(q.signalClose, "signalClose").doubleValue();
+            in.price = t.entry.doubleValue();
+        }
+        List<Limits.Block> blocks = Limits.check(in);
+        double risk = t.occupiedRisk();
+        if (blocks.contains(Limits.Block.RISK_ABOVE_CAP) || risk > Limits.riskCap(t.strategy) + EPS) {
+            out.add(Violation.Kind.RISK_ABOVE_CAP);
+        }
+        if (before.openRisk + risk > RuleConfig.TOTAL_RISK_CAP + EPS) out.add(Violation.Kind.TOTAL_RISK_ABOVE_CAP);
+        else if (q.allocation == Allocator.Outcome.QUOTA_FULL) out.add(Violation.Kind.QUOTA_FULL);
+
+        double notional = t.notional().doubleValue();
+        if ((q.computedQty != null && t.qty.compareTo(q.computedQty) > 0) || risk > t.risk
+                || notional > equity * RuleConfig.SINGLE_NOTIONAL_CAP * (1 + EPS)) {
+            out.add(Violation.Kind.SIZE_ABOVE_COMPUTED);
+        }
+        if (t.market == Market.FUTURES
+                && before.futuresNotionalUsed + notional > equity * RuleConfig.TOTAL_NOTIONAL_CAP * (1 + EPS)) {
+            out.add(Violation.Kind.TOTAL_NOTIONAL_ABOVE_CAP);
+        }
+        if (noCash || q.allocation == Allocator.Outcome.INSUFFICIENT_FUNDS) out.add(Violation.Kind.INSUFFICIENT_FUNDS);
+        if (blocks.contains(Limits.Block.REWARD_RISK_LOW)) out.add(Violation.Kind.REWARD_RISK_LOW);
+        if (blocks.contains(Limits.Block.REWARD_RISK_HIGH)) out.add(Violation.Kind.REWARD_RISK_HIGH);
+        if (blocks.contains(Limits.Block.CHASE)) out.add(Violation.Kind.CHASE);
+        return out;
+    }
+
+    /** 移動止損。往不利方向移也會照記，但標 STOP_WIDENED。 */
+    public Trade moveStop(String id, BigDecimal price, long at) {
+        synchronized (LOCK) {
+            Book b = load();
+            int i = openIndex(b, id);
+            Trade t = b.trades.get(i);
+            if (t.stops.isEmpty()) throw new LedgerException(Code.STOP_NOT_APPLICABLE, "long term has no stop");
+            BigDecimal stop = Decimals.positive(price, "stop");
+            past(at, t.stops.get(t.stops.size() - 1).at);
+            if (stop.equals(t.currentStop())) throw new LedgerException(Code.STOP_UNCHANGED, "stop");
+            Trade.Fields f = t.edit();
+            f.stops.add(new Trade.StopMove(stop, at));
+            if (t.widens(stop)) f.violations.add(new Violation(Violation.Kind.STOP_WIDENED, at));
+            // 補登以前就移好的止損：先拿掉「沒有移」，StopDuty 會用新的止損重新檢查，還是不夠就再記回來
+            else f.violations.removeIf(v -> v.kind == Violation.Kind.STOP_NOT_MOVED && v.at >= at);
+            return replace(b, i, f);
+        }
+    }
+
+    /**
+     * 檢查使用者有沒有照規則移止損：在 dueAt（最晚該移好的時間）那一刻，止損應該至少到 required。
+     * 沒有的話標 STOP_NOT_MOVED。同一個 dueAt 只記一次，所以 App 每次開啟都可以放心呼叫。
+     *
+     * @return 這次有沒有新增違規
+     */
+    public boolean checkStopMoved(String id, BigDecimal required, long dueAt) {
+        synchronized (LOCK) {
+            Book b = load();
+            int i = index(b, id);
+            Trade t = b.trades.get(i);
+            if (t.stops.isEmpty()) throw new LedgerException(Code.STOP_NOT_APPLICABLE, "long term has no stop");
+            BigDecimal need = Decimals.positive(required, "stop");
+            past(dueAt, 1);
+            // 還沒進場或已經出場，就沒有止損要移
+            if (dueAt < t.openedAt || (!t.isOpen() && t.closedAt <= dueAt)) return false;
+            BigDecimal then = t.initialStop();
+            for (Trade.StopMove m : t.stops) if (m.at <= dueAt) then = m.price;
+            Violation v = new Violation(Violation.Kind.STOP_NOT_MOVED, dueAt);
+            if (!worse(t.direction, then, need) || t.violations.contains(v)) return false;
+            Trade.Fields f = t.edit();
+            f.violations.add(v);
+            replace(b, i, f);
+            return true;
+        }
+    }
+
+    /** 全部出場。可以補登過去的時間，但不能早於進場。 */
+    public Trade close(String id, BigDecimal price, long at, Trade.ExitReason reason) {
+        synchronized (LOCK) {
+            Book b = load();
+            int i = openIndex(b, id);
+            Trade.Fields f = b.trades.get(i).edit();
+            f.exit = Decimals.positive(price, "exit");
+            f.closedAt = past(at, f.openedAt);
+            f.exitReason = need(reason, "reason");
+            // 補登較早的出場：那之後就沒有止損要移了
+            f.violations.removeIf(v -> v.kind == Violation.Kind.STOP_NOT_MOVED && v.at >= at);
+            return replace(b, i, f);
+        }
+    }
+
+    public Trade setNote(String id, String note) {
+        synchronized (LOCK) {
+            Book b = load();
+            int i = index(b, id);
+            Trade.Fields f = b.trades.get(i).edit();
+            f.note = note == null ? "" : note;
+            return replace(b, i, f);
+        }
+    }
+
+    /**
+     * 使用者確認停手，回撤和連虧從之後出場的單重新算起。只有真的停手時可以按，
+     * 不然減半線就形同虛設。帳本自己絕不呼叫這個。
+     */
+    public HaltReset acknowledgeHalt(Strategy strategy, Collection<String> watchlist, double risk) {
+        synchronized (LOCK) {
+            Book b = load();
+            Stats s = new Stats(need(strategy, "strategy"), b.trades, b.resets, watchlist, risk);
+            if (s.level != DrawdownLines.Level.STOP) throw new LedgerException(Code.NOT_HALTED, strategy.name());
+            Set<String> seen = Stats.acknowledged(b.resets);
+            List<String> ids = new ArrayList<>();
+            for (Trade t : b.trades) if (t.strategy == strategy && !t.isOpen() && !seen.contains(t.id)) ids.add(t.id);
+            HaltReset r = new HaltReset(strategy, past(clock.now(), 1), Math.round(s.drawdown * 1e8) / 1e8, s.lossStreak, ids);
+            b.resets.add(r);
+            save(b);
+            return r;
+        }
+    }
+
+    // ── 匯出、匯入 ──
+
+    /** @param watchlist 觀察清單自己的內容，原樣放進檔案；沒有就給 null */
+    public String exportJson(String watchlist) {
+        Book b = load();
+        b.backups.clear();
+        b.watchlist = watchlist;
+        return LedgerJson.text(b, Map.of("rulesVersion", RuleConfig.VERSION, "exportedAt", clock.now()));
+    }
+
+    /** 內含 BOM，寫檔時用 UTF-8 即可。 */
+    public String exportCsv() {
+        return LedgerCsv.write(load().trades);
+    }
+
+    /** 只檢查、不寫入，給使用者按確定之前看。不合格的檔案一樣會丟例外。 */
+    public ImportReport previewImport(String json) {
+        return merge(load(), incoming(json));
+    }
+
+    /** 檔案有任何一處不合格就整份不收。照編號合併；衝突的保留手機上的並回報。 */
+    public ImportReport importJson(String json) {
+        Book in = incoming(json);
+        synchronized (LOCK) {
+            Book b = load();
+            ImportReport r = merge(b, in);
+            save(b);
+            return r;
+        }
+    }
+
+    /**
+     * 別處來的檔案不能有未來的時間：那種單排序永遠在最後，也沒辦法正常出場。
+     * 自己的存檔不檢查，不然手機時鐘往回調一次，整份帳本就會被當成壞掉。
+     */
+    private Book incoming(String json) {
+        Book in = LedgerJson.read(json);
+        long latest = clock.now() + IMPORT_SKEW_MS;
+        for (Trade t : in.trades) {
+            notAfter(t.openedAt, latest);
+            for (Trade.StopMove m : t.stops) notAfter(m.at, latest);
+            for (Violation v : t.violations) notAfter(v.at, latest);
+            if (t.closedAt != null) notAfter(t.closedAt, latest);
+        }
+        for (HaltReset r : in.resets) notAfter(r.at, latest);
+        return in;
+    }
+
+    private static void notAfter(long at, long latest) {
+        if (at > latest) throw new LedgerException(Code.BAD_TIME, "file has a future time " + at);
+    }
+
+    private static ImportReport merge(Book b, Book in) {
+        int added = 0, same = 0;
+        List<ImportReport.Conflict> conflicts = new ArrayList<>();
+        Set<String> skipped = new HashSet<>();
+        for (Trade t : in.trades) {
+            int i = b.indexOf(t.id);
+            if (i >= 0 && b.trades.get(i).equals(t)) {
+                same++;
+            } else if (i >= 0 || b.coinTaken(t)) {
+                conflicts.add(new ImportReport.Conflict(t,
+                        i >= 0 ? ImportReport.Why.DIFFERENT : ImportReport.Why.COIN_ALREADY_OPEN));
+                skipped.add(t.id);
+            } else {
+                b.trades.add(t);
+                added++;
+            }
+        }
+        for (HaltReset r : in.resets) {
+            // 檔案裡的確認只能涵蓋真的從檔案來的單，不能讓手機上另一個版本的虧損跟著不算
+            List<String> ids = new ArrayList<>(r.tradeIds);
+            ids.removeAll(skipped);
+            boolean known = ids.isEmpty();
+            for (HaltReset o : b.resets) {
+                known |= o.strategy == r.strategy && o.at == r.at && o.tradeIds.containsAll(ids);
+            }
+            if (!known) b.resets.add(new HaltReset(r.strategy, r.at, r.drawdown, r.lossStreak, ids));
+        }
+        return new ImportReport(added, same, conflicts, in.watchlist);
+    }
+
+    // ── 儲存 ──
+
+    /** 壞掉的存檔備份在哪些 key；有的話畫面一定要告訴使用者。 */
+    public List<String> brokenBackups() {
+        return Collections.unmodifiableList(load().backups);
+    }
+
+    /**
+     * 存檔壞掉後換成了空的帳本，而使用者還沒確認過。這時「沒有持倉」不是真的，不能拿來判斷額度。
+     */
+    public boolean lossUnconfirmed() {
+        List<String> all = brokenBackups();
+        return !all.isEmpty() && !all.get(all.size() - 1).equals(kv.get(ACK_KEY));
+    }
+
+    /** 使用者看過了，接受用目前的帳本繼續。備份不會刪；之後又壞一次會再問。 */
+    public void confirmLoss() {
+        List<String> all = brokenBackups();
+        if (!all.isEmpty()) kv.put(ACK_KEY, all.get(all.size() - 1));
+    }
+
+    /** 壞掉的原文，讓使用者可以複製出去。 */
+    public String brokenText(String key) {
+        return key.startsWith(BACKUP_KEY) ? kv.get(key) : null;
+    }
+
+    /**
+     * 存檔壞掉時：先把原文放到備份 key，成功之後才換成空的帳本，並記下備份在哪。
+     * 存檔比 App 新時直接丟 NEWER_VERSION：當成空的會讓風險額度算錯，更新 App 就好了。
+     */
+    private Book load() {
+        synchronized (LOCK) {
+            String text = kv.get(KEY);
+            if (text == null) return new Book();
+            try {
+                return LedgerJson.read(text);
+            } catch (LedgerException e) {
+                if (e.code == Code.NEWER_VERSION) throw e;
+                Book b = new Book();
+                // 之前也壞過的話，舊備份都不能蓋掉
+                String key = BACKUP_KEY;
+                for (int n = 2; kv.get(key) != null; n++) {
+                    b.backups.add(key);
+                    key = BACKUP_KEY + "." + n;
+                }
+                kv.put(key, text);
+                b.backups.add(key);
+                save(b);
+                return b;
+            }
+        }
+    }
+
+    private void save(Book b) {
+        String text = LedgerJson.text(b, Map.of());
+        // 先確定讀得回來才寫：寫進一份讀不懂的帳本，下次開啟就會被當成壞掉
+        LedgerJson.read(text);
+        kv.put(KEY, text);
+    }
+
+    // ── 小工具 ──
+
+    private Trade replace(Book b, int i, Trade.Fields f) {
+        Trade t = new Trade(f);
+        b.trades.set(i, t);
+        save(b);
+        return t;
+    }
+
+    private static int index(Book b, String id) {
+        int i = b.indexOf(id);
+        if (i < 0) throw new LedgerException(Code.NOT_FOUND, String.valueOf(id));
+        return i;
+    }
+
+    private static int openIndex(Book b, String id) {
+        int i = index(b, id);
+        if (!b.trades.get(i).isOpen()) throw new LedgerException(Code.ALREADY_CLOSED, id);
+        return i;
+    }
+
+    private long past(long at, long notBefore) {
+        if (at < notBefore || at > clock.now() || at > MAX_TIME) throw new LedgerException(Code.BAD_TIME, String.valueOf(at));
+        return at;
+    }
+
+    private static <T> T need(T v, String name) {
+        if (v == null) throw new LedgerException(Code.MISSING_FIELD, name);
+        return v;
+    }
+
+    /** 代號統一大寫，不然 btcusdt 和 BTCUSDT 會被當成兩個幣。 */
+    static String symbol(String s) {
+        String v = s == null ? "" : s.trim().toUpperCase(Locale.ROOT);
+        if (v.isEmpty()) throw new LedgerException(Code.MISSING_FIELD, "symbol");
+        return v;
+    }
+
+    static boolean wrongSide(Direction dir, BigDecimal entry, BigDecimal stop) {
+        return dir == Direction.LONG ? stop.compareTo(entry) >= 0 : stop.compareTo(entry) <= 0;
+    }
+
+    /** a 比 b 不利：做多時比較低，做空時比較高。 */
+    static boolean worse(Direction dir, BigDecimal a, BigDecimal b) {
+        return dir == Direction.LONG ? a.compareTo(b) < 0 : a.compareTo(b) > 0;
+    }
+}
