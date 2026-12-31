@@ -248,7 +248,7 @@ public class HedgeActivity extends BaseActivity {
         text(c, "備註（可不填）", NOTE);
         c.addView(Ui.link(this, "整筆刪掉", () -> new android.app.AlertDialog.Builder(this)
                 .setTitle("刪掉這筆避險空單？")
-                .setMessage("會連加開之前的一起刪。只是數字打錯，改上面的數量和均價就好。真的平倉請按「平倉」，賺賠才會留下來。刪掉就找不回來，匯入舊備份也不會再收。"
+                .setMessage("會連加開之前的一起刪。只是數字打錯，改上面的數量和均價就好。真的平倉請按「平倉」，賺賠才會留下來。刪掉就找不回來。之後匯入刪除前的備份，這筆可能會再出現，請不要重複記。"
                         + (around.partly ? "已經平掉的部分會留著；重記之後，資金費只填還沒平的部分。" : ""))
                 .setPositiveButton("刪掉", (d, w) -> delete())
                 .setNegativeButton("取消", null).show()), Ui.gap(this, 10));

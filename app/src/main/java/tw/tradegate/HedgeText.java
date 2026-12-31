@@ -96,7 +96,7 @@ final class HedgeText {
         BigDecimal both = kind == Hedge.Kind.USDT ? e.mergedLiquidation() : null;
         if (both != null) {
             out.add(new Line("你還有訊號空單。如果是全倉，兩筆會併在一起，強平價約 " + Words.price(both.doubleValue())
-                    + (both.compareTo(from) <= 0 ? "，現價已經超過了。" : "，比上面的近。"), true));
+                    + (both.compareTo(from) <= 0 ? "，現價已經超過了。" : "，和上面的不同，請以這個為準。"), true));
         }
         for (String s : new String[] {"0.7", "1.3", "2"}) {
             BigDecimal p = from.multiply(new BigDecimal(s));
