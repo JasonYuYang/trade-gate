@@ -1,5 +1,6 @@
 package tw.tradegate.core.board;
 
+import tw.tradegate.core.Keep;
 import tw.tradegate.core.Holding;
 import tw.tradegate.core.Settings;
 import tw.tradegate.core.data.Calendar;
@@ -7,6 +8,8 @@ import tw.tradegate.core.data.CoinData;
 import tw.tradegate.core.data.Part;
 import tw.tradegate.core.data.Refresher;
 import tw.tradegate.core.data.Snapshot;
+import tw.tradegate.core.ledger.Exposure;
+import tw.tradegate.rules.Direction;
 import tw.tradegate.rules.Allocator;
 import tw.tradegate.rules.CoinCheck;
 import tw.tradegate.rules.DrawdownLines;
@@ -17,9 +20,11 @@ import tw.tradegate.rules.LongTerm;
 import tw.tradegate.rules.Market;
 import tw.tradegate.rules.Strategy;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 今天的看板：每個幣的結論、持倉的止損、額度。小工具和 App 都從這裡拿，兩邊的話才會一樣。
@@ -31,16 +36,24 @@ public final class Board {
         public final List<Holding> holdings;
         public final Allocator.Account account;
         public final DrawdownLines.Level mid, shortTerm, longTerm;
+        /** 有避險空單的幣，現貨和空單合起來看。 */
+        public final Map<String, Exposure> hedged;
         /** false 表示帳本讀不到：其他欄位是空的，但不代表真的沒有持倉。 */
         public final boolean readable;
 
         public Book(List<Holding> holdings, Allocator.Account account, DrawdownLines.Level mid,
                     DrawdownLines.Level shortTerm, DrawdownLines.Level longTerm) {
-            this(holdings, account, mid, shortTerm, longTerm, true);
+            this(holdings, account, mid, shortTerm, longTerm, Map.of());
+        }
+
+        public Book(List<Holding> holdings, Allocator.Account account, DrawdownLines.Level mid,
+                    DrawdownLines.Level shortTerm, DrawdownLines.Level longTerm, Map<String, Exposure> hedged) {
+            this(holdings, account, mid, shortTerm, longTerm, hedged, true);
         }
 
         private Book(List<Holding> holdings, Allocator.Account account, DrawdownLines.Level mid,
-                     DrawdownLines.Level shortTerm, DrawdownLines.Level longTerm, boolean readable) {
+                     DrawdownLines.Level shortTerm, DrawdownLines.Level longTerm, Map<String, Exposure> hedged, boolean readable) {
+            this.hedged = hedged;
             this.readable = readable;
             this.holdings = holdings;
             this.account = account;
@@ -62,7 +75,7 @@ public final class Board {
             Allocator.Account a = new Allocator.Account();
             a.equity = equity;
             return new Book(List.of(), a, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL,
-                    DrawdownLines.Level.NORMAL, readable);
+                    DrawdownLines.Level.NORMAL, Map.of(), readable);
         }
     }
 
@@ -75,11 +88,16 @@ public final class Board {
         public final List<StopAdvice> stops;
         /** 長期實際占比；沒填總資金或沒有價格是 null。 */
         public final Double longShare;
+        /** 其中自己長抱、不照規則的占多少；算不出來是 null。 */
+        public final Double ownShare;
         /** 長期要不要調整；算不出來是 null。 */
         public final LongTerm.Advice longAdvice;
+        /** 這個幣的避險空單和現貨合計；沒有避險是 null。 */
+        public final Exposure hedge;
 
         Row(CoinData coin, CoinData.Block block, CoinCheck.Result check, Plan mid, Plan shortTerm,
-            List<StopAdvice> stops, Double longShare, LongTerm.Advice longAdvice) {
+            List<StopAdvice> stops, Double longShare, Double ownShare, LongTerm.Advice longAdvice, Exposure hedge) {
+            this.hedge = hedge;
             this.coin = coin;
             this.block = block;
             this.check = check;
@@ -87,6 +105,7 @@ public final class Board {
             this.shortTerm = shortTerm;
             this.stops = stops;
             this.longShare = longShare;
+            this.ownShare = ownShare;
             this.longAdvice = longAdvice;
         }
 
@@ -98,8 +117,72 @@ public final class Board {
             return !stops.isEmpty();
         }
 
+        /** 完全不照長期規則：手上全部都是自己長抱，也沒有一筆說「可以買時提醒」。規則不提醒買，也不提醒賣。 */
+        public boolean offRule() {
+            for (StopAdvice s : stops) if (s.holding.keep == Keep.OWN_BUY) return false;
+            return onlyOwn();
+        }
+
+        /** 手上的長期現貨全部都是自己長抱（至少一筆）：沒有東西可以叫他賣。 */
+        public boolean onlyOwn() {
+            return anyOwn() && !anyRule();
+        }
+
+        /** 有自己長抱的，也有照規則的。 */
+        public boolean mixed() {
+            return anyOwn() && anyRule();
+        }
+
+        /** 照規則的那部分賣掉之前，要先平掉多少避險；不用是 null。全部平才說全部，不然會拆掉自己長抱那部分的保護。 */
+        public Exposure.Close closeFirst() {
+            if (hedge == null) return null;
+            BigDecimal left = BigDecimal.ZERO;
+            for (StopAdvice s : stops) if (s.holding.own) left = left.add(BigDecimal.valueOf(s.holding.qty));
+            return hedge.closeFirst(left);
+        }
+
+        /** 照規則的有兩筆以上：要先平多少是全部賣掉才需要的量，只賣一筆會少一點。 */
+        public boolean manyRule() {
+            int n = 0;
+            for (StopAdvice s : stops) if (s.holding.strategy == Strategy.LONG_TERM && !s.holding.own) n++;
+            return n > 1;
+        }
+
+        private boolean anyOwn() {
+            for (StopAdvice s : stops) if (s.holding.own) return true;
+            return false;
+        }
+
+        private boolean anyRule() {
+            for (StopAdvice s : stops) if (s.holding.strategy == Strategy.LONG_TERM && !s.holding.own) return true;
+            return false;
+        }
+
+        /** 持倉都是長期現貨（至少一筆）。 */
+        boolean onlyLongTerm() {
+            for (StopAdvice s : stops) if (s.holding.strategy != Strategy.LONG_TERM) return false;
+            return held();
+        }
+
+        /** 手上只有長期現貨，今天又有做空訊號：不管能不能開，都要說結論，不能被「持倉」蓋掉。 */
+        public boolean shortToo() {
+            Plan p = main();
+            return onlyLongTerm() && p.signal.kind == CoinCheck.Kind.SIGNAL && p.signal.direction == Direction.SHORT
+                    && (p.slot == null || p.slot.outcome != Allocator.Outcome.ALREADY_HELD);
+        }
+
+        /** 避險空單要處理：同一種合約有兩筆、超過現貨、可能已被強平，或漲到自己設的收掉價。 */
+        public boolean hedgeTrouble() {
+            if (hedge == null) return false;
+            if (hedge.doubled() != null || hedge.uncovered().signum() > 0) return true;
+            if (coin.price.value == null) return false;
+            BigDecimal now = BigDecimal.valueOf(coin.price.value);
+            return hedge.dead(now) || hedge.pastPlan(now) || hedge.mergedDead(now);
+        }
+
         /** 要使用者今天動手的持倉。 */
         public boolean needsAction() {
+            if (hedgeTrouble()) return true;
             for (StopAdvice s : stops) {
                 if (s.action == StopAdvice.Action.MOVE || s.action == StopAdvice.Action.EXIT_NOW
                         || s.action == StopAdvice.Action.MAYBE_HIT) return true;
@@ -136,13 +219,16 @@ public final class Board {
     public final boolean ledgerReadable;
     /** 持倉筆數（含長期）。 */
     public final int holdingCount;
+    /** 長期的停手線；到了就不能再叫人買。 */
+    public final DrawdownLines.Level longLevel;
     public final Calendar.Event nextEvent;
     /** null 表示行事曆未取得。 */
     public final Boolean eventWithin24h;
 
     private Board(long now, List<Row> rows, Freshness freshness, boolean lastRunFailed, long dataAt,
-                  double openRisk, boolean ledgerReadable, int holdingCount, Calendar.Event nextEvent,
-                  Boolean eventWithin24h) {
+                  double openRisk, boolean ledgerReadable, int holdingCount, DrawdownLines.Level longLevel,
+                  Calendar.Event nextEvent, Boolean eventWithin24h) {
+        this.longLevel = longLevel;
         this.now = now;
         this.rows = rows;
         this.freshness = freshness;
@@ -168,10 +254,10 @@ public final class Board {
         return r.main().canOpen() ? 2 : 3;
     }
 
-    /** 沒有持倉的幣裡，主要結論是 v 的有幾個。 */
+    /** 沒有持倉的幣裡，主要結論是 v 的有幾個；只有長期現貨、又有做空訊號的也算。 */
     public int count(Plan.Verdict v) {
         int n = 0;
-        for (Row r : rows) if (!r.held() && r.main().verdict == v) n++;
+        for (Row r : rows) if ((!r.held() || r.shortToo()) && r.main().verdict == v) n++;
         return n;
     }
 
@@ -237,20 +323,28 @@ public final class Board {
             CoinCheck.Result r = checks.get(i);
             CoinData.Block block = c.block(snap.now);
             List<StopAdvice> stops = new ArrayList<>();
-            double longValue = 0;
+            double longValue = 0, ownValue = 0;
+            boolean askBuy = false;
             for (Holding h : book.holdings) {
                 if (!h.symbol.equals(c.symbol)) continue;
                 stops.add(StopAdvice.of(h, r, h.strategy == Strategy.MID ? c.daily.value : c.h4.value));
                 if (h.strategy == Strategy.LONG_TERM && c.price.value != null) longValue += h.qty * c.price.value;
+                askBuy |= h.keep == Keep.OWN_BUY;
+                if (h.own && c.price.value != null) ownValue += h.qty * c.price.value;
             }
-            Double share = null;
+            Double share = null, own = null;
             LongTerm.Advice advice = null;
             if (book.readable && r.longTerm != null && r.longTerm.target != null && settings.equity() != null && c.price.value != null) {
                 share = longValue / settings.equity();
+                own = ownValue / settings.equity();
+                // 占比照全部算，才不會叫抱著很多的人再買
                 advice = LongTerm.advise(share, r.longTerm.target);
+                // 手上全是自己長抱：不叫他賣；低於目標要不要說可以買，看他選的
+                boolean buy = share < r.longTerm.target && askBuy;
+                if (ownValue > 0 && ownValue == longValue && !buy) advice = LongTerm.Advice.HOLD;
             }
             rows.add(new Row(c, block, r, drafts.get(2 * i).done(), drafts.get(2 * i + 1).done(),
-                    Collections.unmodifiableList(stops), share, advice));
+                    Collections.unmodifiableList(stops), share, own, advice, book.hedged.get(c.symbol)));
             if (c.daily.value != null) {
                 any = true;
                 oldest = oldest == 0 ? c.daily.fetchedAt : Math.min(oldest, c.daily.fetchedAt);
@@ -262,7 +356,7 @@ public final class Board {
                 && snap.lastRun.outcome != Refresher.Outcome.DONE;
         Freshness f = !any ? Freshness.EMPTY : stale || failed ? Freshness.STALE : Freshness.FRESH;
         return new Board(snap.now, Collections.unmodifiableList(rows), f, failed, oldest, book.account.openRisk,
-                book.readable, book.holdings.size(), snap.nextEvent, snap.eventWithin24h);
+                book.readable, book.holdings.size(), book.longTerm, snap.nextEvent, snap.eventWithin24h);
     }
 
     private static Draft draft(Strategy st, CoinCheck.Signal s, double signalClose, CoinData c, Settings set,

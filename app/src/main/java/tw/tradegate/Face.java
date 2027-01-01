@@ -174,12 +174,14 @@ final class Face {
 
     static List<StopAdvice> urgent(Board.Row r) {
         List<StopAdvice> out = new ArrayList<>(r.stops);
-        out.sort((a, b) -> URGENT.indexOf(a.action) - URGENT.indexOf(b.action));
+        // 同樣是長期，要賣的排在自己長抱的前面，不然只看得到「不用賣」
+        out.sort(java.util.Comparator.comparingInt((StopAdvice s) -> URGENT.indexOf(s.action)).thenComparing(s -> s.holding.own));
         return out;
     }
 
-    private static boolean sell(StopAdvice s, Board.Row r) {
-        return s.action == StopAdvice.Action.NONE && r.longAdvice == LongTerm.Advice.SELL_ALL;
+    /** 照長期規則今天要賣；自己長抱的不算。 */
+    static boolean sell(StopAdvice s, Board.Row r) {
+        return !s.holding.own && s.action == StopAdvice.Action.NONE && r.longAdvice == LongTerm.Advice.SELL_ALL;
     }
 
     /** 今天不用動。 */
@@ -188,8 +190,16 @@ final class Face {
     }
 
     static String stopWords(StopAdvice s, Board.Row r, boolean label) {
-        String text = sell(s, r) ? "長期目標 0%，要賣出" : Words.stop(s);
+        String text = !sell(s, r) ? Words.stop(s) : Words.closeFirst(r).isEmpty() ? "長期目標 0%，" + (r.mixed() ? "照規則的要賣出" : "要賣出")
+                : "長期目標 0%；" + (r.mixed() ? "照規則的" : "") + (r.manyRule() ? "想全部賣，要" : "想賣，要") + Words.closeFirst(r);
         return label ? Words.strategy(s.holding.strategy) + "：" + text : text;
+    }
+
+    /** 每筆持倉一行；分很多次買的長期會說一樣的話，只寫一次。 */
+    static List<Tile.Text> stopLines(List<StopAdvice> all, Board.Row r, boolean label) {
+        java.util.LinkedHashSet<Tile.Text> out = new java.util.LinkedHashSet<>();
+        for (StopAdvice s : all) out.add(new Tile.Text(stopWords(s, r, label), !calm(s, r)));
+        return new ArrayList<>(out);
     }
 
     private static Piece stop(StopAdvice s, Board.Row r, boolean label) {
@@ -201,6 +211,19 @@ final class Face {
     static List<Piece> brief(Board.Row r) {
         List<Piece> out = new ArrayList<>();
         out.add(coin(r));
+        if (r.hedgeTrouble()) {
+            out.add(one(Words.hedge(r), Tone.WARN, true, VERDICT));
+            // 價格一漲，碰到止損和避險要處理常常同時發生，不能只說一件
+            if (r.held() && !calm(urgent(r).get(0), r) && !sell(urgent(r).get(0), r)) out.add(stop(urgent(r).get(0), r, true));
+            else if (Words.signalToo(r) != null) out.add(one(Words.signalToo(r), Tone.SUB, false, REASON));
+            else if (r.held()) out.add(one("另 " + r.stops.size() + " 筆持倉", Tone.SUB, false, REASON));
+            return out;
+        }
+        if (r.shortToo()) {
+            out.add(verdict(r.main()));
+            out.add(stop(urgent(r).get(0), r, true));
+            return out;
+        }
         if (r.held()) {
             out.add(stop(urgent(r).get(0), r, r.stops.size() > 1));
             if (r.stops.size() > 1) out.add(one("另 " + (r.stops.size() - 1) + " 筆持倉", Tone.SUB, false, REASON));
@@ -218,7 +241,12 @@ final class Face {
     static List<Piece> tight(Board.Row r, boolean rest) {
         List<Piece> out = new ArrayList<>();
         out.add(coin(r));
-        if (!r.held()) {
+        if (r.hedgeTrouble()) {
+            boolean both = r.held() && !calm(urgent(r).get(0), r) && !sell(urgent(r).get(0), r);
+            out.add(one(both ? "止損和避險要處理" : "避險空單要處理", Tone.WARN, true, VERDICT));
+            return out;
+        }
+        if (!r.held() || r.shortToo()) {
             out.add(verdict(r.main()));
             if (!r.check.tested) out.add(untested());
             return out;
@@ -229,7 +257,10 @@ final class Face {
             case MAYBE_HIT: out.add(one("碰過止損，請確認", Tone.WARN, true, VERDICT)); break;
             case MOVE: out.add(one("止損移到 " + Words.price(s.to), Tone.WARN, true, VERDICT)); break;
             case NO_DATA: out.add(one("止損算不出來", Tone.WARN, true, VERDICT)); break;
-            default: out.add(stop(s, r, false));
+            default:
+                // 整句太長，最小的小工具會被切掉一半，只剩前面的數字
+                if (sell(s, r) && !Words.closeFirst(r).isEmpty()) out.add(one("要賣出，先平避險，點開看", Tone.WARN, true, VERDICT));
+                else out.add(stop(s, r, false));
         }
         if (rest && r.stops.size() > 1) out.add(one("另 " + (r.stops.size() - 1) + " 筆", Tone.SUB, false, REASON));
         return out;

@@ -24,6 +24,8 @@ public final class Violation {
         /** 資金不足（低於最小下單量，或可用現金不夠）。 */
         INSUFFICIENT_FUNDS,
         REWARD_RISK_LOW, REWARD_RISK_HIGH,
+        /** 避險空單已經比現貨多，還加空。 */
+        HEDGE_UNCOVERED,
         /** 現價離訊號收盤太遠，追價。 */
         CHASE,
         /** 止損往不利的方向移。 */

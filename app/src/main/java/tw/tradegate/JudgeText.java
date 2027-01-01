@@ -64,7 +64,9 @@ final class JudgeText {
                 return Order.none("資金不足，跳過", new Line("這筆需要的總資金（估算）", Words.usdt(z.requiredCapital) + " USDT"));
             case QUOTA_FULL: return Order.none("風險額度已滿，這筆不開。額度照觀察清單的順序分配。");
             case STOP_PASSED: return Order.none("現價已越過止損，這個訊號不能用了。");
-            default: return Order.none("同一個幣不開第二筆。");
+            default:
+                return Order.none(r.hedge != null && r.hedge.uncovered().signum() > 0 ? "避險空單比現貨多，先處理完才能再加空。"
+                        : "同一個幣不開第二筆。");
         }
         if (equity == null) return Order.none("還沒填總資金，所以不算數量。");
         if (z == null) return Order.none("交易所的下單限制未取得，不能算數量。");
@@ -179,6 +181,7 @@ final class JudgeText {
     static String longVerdict(Board.Row r) {
         LongTerm.Reading l = r.check.longTerm;
         if (l == null || l.target == null) return "資料不足";
+        if (r.onlyOwn() && r.longAdvice != LongTerm.Advice.ADJUST) return "自己長抱";
         if (r.longAdvice == null) return "規則目標是總資金的 " + Words.percent(l.target);
         switch (r.longAdvice) {
             case SELL_ALL: return "賣出";
@@ -200,12 +203,17 @@ final class JudgeText {
         }
         out.add("用 4 種天數的突破各看一次，" + l.onCount + " 種說持有：" + lines);
         out.add("所以目標是總資金的 " + Words.percent(l.target) + (equity == null ? "" : "，約 " + Words.usdt(l.target * equity) + " USDT"));
+        String sell = Words.longTermSell(l);
+        if (r.onlyOwn()) out.add(r.offRule() ? "手上的長期都標成自己長抱，所以不提醒買，也不提醒賣；上面只是規則的看法。想知道什麼時候可以買，到帳本按「修改」，選「可以買時提醒」"
+                : "手上的長期都標成自己長抱，不提醒賣；低於目標時會說可以買");
+        else if (sell != null) out.add(sell + (r.mixed() ? "。自己長抱的不用" : ""));
         if (equity == null) out.add("還沒填總資金，不能和實際占比比較");
         else if (r.longShare == null) out.add("現貨價格未取得，不能和實際占比比較");
         else {
-            out.add("帳本裡的長期持倉占 " + Words.percent(r.longShare));
+            out.add("帳本裡的長期持倉占 " + Words.percent(r.longShare)
+                    + (r.mixed() ? "，其中自己長抱 " + Words.percent(r.ownShare) : ""));
             if (r.longAdvice == LongTerm.Advice.ADJUST) out.add("和目標差超過 20%（相對值）才提示調整");
-            if (r.longAdvice == LongTerm.Advice.SELL_ALL) out.add("目標是 0，但還有持倉");
+            if (r.longAdvice == LongTerm.Advice.SELL_ALL) out.add("目標是 0，但還有持倉" + (r.mixed() ? "。要賣的是照規則的那部分" : ""));
         }
         return out;
     }

@@ -20,7 +20,6 @@ import android.widget.LinearLayout;
 import tw.tradegate.core.board.Board;
 import tw.tradegate.core.board.Busy;
 import tw.tradegate.core.board.Plan;
-import tw.tradegate.core.board.StopAdvice;
 import tw.tradegate.core.board.Words;
 import tw.tradegate.rules.Market;
 
@@ -93,7 +92,10 @@ public class MainActivity extends BaseActivity {
         String status = Words.status(b, busy, zone);
         content.addView(Ui.status(this, status, Words.statusIsWarning(b, busy)));
         LinearLayout sum = Ui.card(this);
+        for (String s : Words.hedgeTrouble(b)) sum.addView(Ui.warn(this, "⚠ " + s));
         sum.addView(Ui.headline(this, Words.today(b)));
+        String longTerm = Words.longTermToday(b);
+        if (longTerm != null) sum.addView(Ui.body(this, longTerm), Ui.gap(this, 4));
         sum.addView(Ui.note(this, Words.openRiskFull(b)), Ui.gap(this, 4));
         sum.addView(Ui.note(this, Words.nextEventFull(b, zone)), Ui.gap(this, 2));
         content.addView(sum, Ui.gap(this, 8));
@@ -195,7 +197,9 @@ public class MainActivity extends BaseActivity {
         head.addView(right, rp);
         words.addView(head);
         if (beside) words = left;
-        for (StopAdvice s : r.stops) words.addView(Ui.warn(this, Words.stop(s)), Ui.gap(this, 4));
+        for (Tile.Text t : Face.stopLines(Face.urgent(r), r, false)) words.addView(t.warn() ? Ui.warn(this, t.words()) : Ui.body(this, t.words()), Ui.gap(this, 4));
+        if (r.hedge != null) words.addView(r.hedgeTrouble() ? Ui.warn(this, Words.hedge(r)) : Ui.body(this, Words.hedge(r)), Ui.gap(this, 4));
+        if (Words.signalToo(r) != null) words.addView(Ui.body(this, Words.signalToo(r)), Ui.gap(this, 4));
         for (String reason : Words.explain(r, p)) words.addView(Ui.note(this, reason), Ui.gap(this, 2));
         if (Market.isMajor(r.symbol())) {
             Plan other = p == r.mid ? r.shortTerm : r.mid;

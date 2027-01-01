@@ -17,7 +17,6 @@ import tw.tradegate.core.Settings;
 import tw.tradegate.core.board.Board;
 import tw.tradegate.core.board.Busy;
 import tw.tradegate.core.board.Plan;
-import tw.tradegate.core.board.StopAdvice;
 import tw.tradegate.core.board.Words;
 import tw.tradegate.rules.CoinCheck;
 import tw.tradegate.rules.LongTerm;
@@ -309,12 +308,14 @@ public class JudgeActivity extends BaseActivity {
             c.addView(Ui.warn(this, Words.UNTESTED));
             verdicts.addView(c, Ui.gap(this, 10));
         }
-        if (row.held()) {
+        if (row.held() || row.hedge != null) {
             LinearLayout c = Ui.card(this);
             c.addView(Ui.heading(this, "持倉"));
-            for (StopAdvice s : row.stops) {
-                c.addView(Ui.warn(this, Words.strategy(s.holding.strategy) + "：" + Words.stop(s)), Ui.gap(this, 4));
+            for (Tile.Text t : Face.stopLines(Face.urgent(row), row, true)) {
+                c.addView(t.warn() ? Ui.warn(this, t.words()) : Ui.body(this, t.words()), Ui.gap(this, 4));
             }
+            if (row.hedge != null) c.addView(row.hedgeTrouble() ? Ui.warn(this, Words.hedge(row)) : Ui.body(this, Words.hedge(row)), Ui.gap(this, 4));
+            if (Words.signalToo(row) != null) c.addView(Ui.body(this, Words.signalToo(row)), Ui.gap(this, 4));
             verdicts.addView(c, Ui.gap(this, 10));
         }
         for (Plan p : List.of(row.mid, row.shortTerm)) {

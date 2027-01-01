@@ -4,9 +4,12 @@ import tw.tradegate.core.data.Calendar;
 import tw.tradegate.core.data.CoinData;
 import tw.tradegate.core.data.ErrorKind;
 import tw.tradegate.core.data.Part;
+import tw.tradegate.core.ledger.Exposure;
+import tw.tradegate.core.ledger.Hedge;
 import tw.tradegate.rules.Allocator;
 import tw.tradegate.rules.CoinCheck;
 import tw.tradegate.rules.Direction;
+import tw.tradegate.rules.DrawdownLines;
 import tw.tradegate.rules.Gate;
 import tw.tradegate.rules.Limits;
 import tw.tradegate.rules.LongTerm;
@@ -225,7 +228,10 @@ public final class Words {
 
     public static String openRiskFull(Board b) {
         if (!b.ledgerReadable) return openRisk(b);
-        if (b.holdingCount == 0) return "目前沒有持倉";
+        if (b.holdingCount == 0) {
+            for (Board.Row r : b.rows) if (r.hedge != null) return "除了避險空單，沒有其他持倉";
+            return "目前沒有持倉";
+        }
         return "持倉用掉的風險額度 " + percent(b.openRisk) + "，上限 " + percent(RuleConfig.TOTAL_RISK_CAP);
     }
 
@@ -299,22 +305,102 @@ public final class Words {
         switch (p.slot.outcome) {
             case ALREADY_HELD:
                 // 沒有持倉卻被擋，是因為同一天的中期訊號排在前面
-                return r.held() ? "這個幣已有持倉" : "中期已有訊號，同一個幣不開第二筆";
+                if (r.hedge != null && r.hedge.uncovered().signum() > 0) return "避險空單比現貨多，先處理完";
+                return r.held() && !(r.onlyLongTerm() && p.signal.direction == Direction.SHORT) ? "這個幣已有持倉" : "中期已有訊號，同一個幣不開第二筆";
             case QUOTA_FULL: return "風險額度已滿（" + percent(RuleConfig.TOTAL_RISK_CAP) + "）";
             case INSUFFICIENT_FUNDS: return "資金不足，跳過";
             default: return "現價已越過止損";
         }
     }
 
+    /**
+     * 首頁結論下面那行：今天那句只看中期和短期，長期要另外說。沒有要做的是 null。
+     * 到停手線、資料不是今天的，都不說可以買。
+     */
+    public static String longTermToday(Board b) {
+        List<String> sell = new ArrayList<>(), buy = new ArrayList<>();
+        for (Board.Row r : b.rows) {
+            if (r.longAdvice == LongTerm.Advice.SELL_ALL) sell.add(base(r.symbol()) + aside(r));
+            else if (r.longAdvice == LongTerm.Advice.ADJUST && r.longShare < r.check.longTerm.target
+                    && r.block == CoinData.Block.NONE && b.longLevel != DrawdownLines.Level.STOP) buy.add(base(r.symbol()));
+        }
+        if (sell.isEmpty() && buy.isEmpty()) return null;
+        return "長期（現貨）：" + (sell.isEmpty() ? "" : String.join("、", sell) + " 要賣出")
+                + (sell.isEmpty() || buy.isEmpty() ? "" : "；")
+                + (buy.isEmpty() ? "" : String.join("、", buy) + " 低於目標，可以買");
+    }
+
+    private static String aside(Board.Row r) {
+        String first = closeFirst(r);
+        if (first.isEmpty()) return r.mixed() ? "（自己長抱的除外）" : "";
+        return "（" + first + (r.mixed() ? "；自己長抱的除外" : "") + "）";
+    }
+
+    /** 照規則賣之前要先平多少避險；不用是空的。 */
+    public static String closeFirst(Board.Row r) {
+        return closeFirst(r.closeFirst());
+    }
+
+    /** 只要平一部分時，一定要說平哪一種、平多少。 */
+    public static String closeFirst(Exposure.Close c) {
+        if (c == null) return "";
+        if (c.all) return "先平避險空單";
+        String usdt = c.usdt.signum() == 0 ? "" : " " + coins(c.usdt) + " 顆 USDT 本位避險";
+        String coin = c.contracts.signum() == 0 ? "" : " " + c.contracts.toPlainString() + " 張幣本位避險（約 " + coins(c.contractCoins) + " 顆）";
+        return "先平掉" + coin + (usdt.isEmpty() || coin.isEmpty() ? "" : "和") + usdt;
+    }
+
+    /** 避險空單要處理的事，每個幣一句；沒有是空的。 */
+    public static List<String> hedgeTrouble(Board b) {
+        List<String> out = new ArrayList<>();
+        for (Board.Row r : b.rows) if (r.hedgeTrouble()) out.add(base(r.symbol()) + " " + hedge(r));
+        return out;
+    }
+
+    /** 避險空單要處理、今天又有訊號：兩件事都要說，並講清楚先後。不是這種情況是 null。 */
+    public static String signalToo(Board.Row r) {
+        if (!r.hedgeTrouble() || !r.main().canOpen()) return null;
+        return "今天另有訊號：" + (r.main() == r.shortTerm ? "短期" : "") + verdict(r.main()) + "。先處理好避險空單再看";
+    }
+
+    /** 這個幣的避險狀態；沒有避險是 null。 */
+    public static String hedge(Board.Row r) {
+        return r.hedge == null ? null : hedge(r.hedge, r.coin.price.value);
+    }
+
+    public static String hedge(Exposure e, Double price) {
+        BigDecimal now = price == null ? null : BigDecimal.valueOf(price), over = e.uncovered();
+        if (now != null && e.dead(now)) return "避險空單可能已被強平，請到交易所確認";
+        if (e.doubled() != null) return (e.doubled() == Hedge.Kind.COIN ? "幣本位" : "USDT 本位") + "避險有兩筆，可能重複記了，請到帳本處理";
+        if (over.signum() > 0) return "避險空單比現貨多 " + coins(over) + " 顆，多的不是避險";
+        if (now != null && e.pastPlan(now)) return "已漲到你設的價，照計畫該收掉避險空單";
+        if (now != null && e.mergedDead(now)) return "如果是全倉，避險和訊號空單可能已被強平，請到交易所確認";
+        return "避險空單 " + coins(e.hedged) + " 顆";
+    }
+
+    /** 幾顆幣：最多 6 位小數，去掉尾端的零。 */
+    public static String coins(BigDecimal v) {
+        BigDecimal s = v.setScale(6, RoundingMode.HALF_UP).stripTrailingZeros();
+        return (s.scale() < 0 ? s.setScale(0) : s).toPlainString();
+    }
+
+    /** 長期什麼時候賣；沒有開著的線是 null。 */
+    public static String longTermSell(LongTerm.Reading l) {
+        if (l == null || l.sellBelow == null) return null;
+        return "下一根日線收盤低於 " + price(l.sellBelow) + " 就全部賣出"
+                + (l.reduceBelow > l.sellBelow ? "；低於 " + price(l.reduceBelow) + " 先減少" : "") + "。這個價格每天會變";
+    }
+
     /** 持倉今天要做的事；不用動也要說。 */
     public static String stop(StopAdvice s) {
         switch (s.action) {
             case MOVE: return "今天把止損移到 " + price(s.to);
-            case EXIT_NOW: return "已越過止損 " + price(s.to) + "，直接出場";
+            case EXIT_NOW: return (s.holding.strategy == Strategy.SHORT ? "4 小時" : "日線") + "收盤 " + price(s.close)
+                    + " 已越過新止損 " + price(s.to) + "，直接出場";
             case MAYBE_HIT: return "價格碰過止損 " + price(s.to) + "，請確認是否已出場";
             case NO_DATA: return "資料不足，算不出今天的止損";
             case KEEP: return "止損不用動：" + price(s.to);
-            default: return "長期持有";
+            default: return s.holding.own ? OWN : "長期持有";
         }
     }
 
@@ -326,6 +412,7 @@ public final class Words {
         return "目標 " + percent(l.target) + "（" + l.onCount + "/4 條線）";
     }
 
+    public static final String OWN = "自己長抱，不照規則賣";
     public static final String LEDGER_UNREADABLE = "帳本讀不到，無法判斷額度";
     public static final String UNTESTED_SHORT = "未回測";
     public static final String UNTESTED = "這個幣沒有回測，規則不一定適用";

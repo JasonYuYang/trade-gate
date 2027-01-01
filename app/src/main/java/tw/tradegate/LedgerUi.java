@@ -2,18 +2,27 @@ package tw.tradegate;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.content.Context;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.text.format.DateFormat;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import tw.tradegate.core.ledger.LedgerException;
 import tw.tradegate.core.ledger.LedgerWords;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -115,6 +124,30 @@ final class LedgerUi {
         b.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(c.getColor(R.color.line)), Ui.box(c), null));
         return b;
+    }
+
+    /** 選日期和時間；null 是「現在」。不能選未來。 */
+    static void time(Activity c, LinearLayout to, String label, Long value, String error, Consumer<Long> set) {
+        long now = App.get(c).clock.now();
+        ZoneId zone = ZoneId.systemDefault();
+        to.addView(Ui.note(c, label), Ui.gap(c, 12));
+        String text = value == null ? "現在" : LedgerWords.when(value, now, zone);
+        TextView b = picker(c, text, () -> pickTime(c, zone, value == null ? now : value, set));
+        b.setContentDescription(label + "：" + text);
+        to.addView(b, Ui.gap(c, 4));
+        if (value != null) to.addView(Ui.link(c, "改回現在", () -> set.accept(null)), Ui.gap(c, 6));
+        error(to, error);
+    }
+
+    private static void pickTime(Activity c, ZoneId zone, long from, Consumer<Long> then) {
+        ZonedDateTime z = Instant.ofEpochMilli(from).atZone(zone);
+        DatePickerDialog d = new DatePickerDialog(c, (v, y, m, day) -> new TimePickerDialog(c, (w, h, min) -> {
+            long picked = ZonedDateTime.of(LocalDate.of(y, m + 1, day), LocalTime.of(h, min), zone).toInstant().toEpochMilli();
+            if (picked > App.get(c).clock.now()) Toast.makeText(c, "時間不能在未來", Toast.LENGTH_LONG).show();
+            else then.accept(picked);
+        }, z.getHour(), z.getMinute(), DateFormat.is24HourFormat(c)).show(), z.getYear(), z.getMonthValue() - 1, z.getDayOfMonth());
+        d.getDatePicker().setMaxDate(App.get(c).clock.now());
+        d.show();
     }
 
     /** 同上，附名稱和錯誤。 */

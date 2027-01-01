@@ -90,14 +90,20 @@ final class App {
      * 不能當成沒有持倉：那樣會說可開。
      */
     Board.Book book() {
+        return book(java.util.Map.of());
+    }
+
+    /** @param prices 現價，用來算長期現貨占用多少資金 */
+    private Board.Book book(java.util.Map<String, Double> prices) {
         Double equity = settings.equity();
         try {
             Ledger l = ledger();
             if (l.lossUnconfirmed()) return Board.Book.unreadable(equity);
             List<String> coins = watchlist().symbols();
             double risk = settings.risk();
-            return new Board.Book(l.holdings(), l.account(equity), l.stats(Strategy.MID, coins, risk).level,
-                    l.stats(Strategy.SHORT, coins, risk).level, l.stats(Strategy.LONG_TERM, coins, risk).level);
+            return new Board.Book(l.holdings(), l.account(equity, prices), l.stats(Strategy.MID, coins, risk).level,
+                    l.stats(Strategy.SHORT, coins, risk).level, l.stats(Strategy.LONG_TERM, coins, risk).level,
+                    l.exposures());
         } catch (RuntimeException e) {
             android.util.Log.w("trade-gate", "ledger unreadable", e);
             return Board.Book.unreadable(equity);
@@ -106,7 +112,10 @@ final class App {
 
     /** 今天的看板。只讀手機上存的，不連網路；要在背景執行緒呼叫（要解析 K 棒）。 */
     Board board() {
-        Board b = Board.build(Snapshot.load(store, calendar, watchlist().symbols()), settings, book());
+        Snapshot snap = Snapshot.load(store, calendar, watchlist().symbols());
+        java.util.Map<String, Double> prices = new java.util.HashMap<>();
+        for (tw.tradegate.core.data.CoinData c : snap.coins) if (c.price.value != null) prices.put(c.symbol, c.price.value);
+        Board b = Board.build(snap, settings, book(prices));
         // 放在這裡：小工具和每一頁都經過，「叫使用者移過止損」和「期限到了沒移」才都記得到。只寫帳本，不會觸發重畫
         if (b.ledgerReadable) {
             try {

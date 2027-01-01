@@ -1,5 +1,6 @@
 package tw.tradegate.core.ledger;
 
+import tw.tradegate.core.Keep;
 import tw.tradegate.core.Holding;
 import tw.tradegate.rules.Direction;
 import tw.tradegate.rules.Market;
@@ -17,7 +18,9 @@ import java.util.List;
  * 賺賠、R 都從這裡的欄位現算，不另外存，免得兩邊對不上。
  */
 public final class Trade {
-    public enum ExitReason { STOP_HIT, STOP_PASSED, TARGET, MANUAL, REBALANCE }
+    public enum ExitReason { STOP_HIT, STOP_PASSED, TARGET, MANUAL, REBALANCE,
+        /** 幣本位避險虧掉的幣，從長期現貨扣掉。 */
+        HEDGE_LOSS }
 
     /** 止損在 at 這個時間變成 price。第一筆是初始止損。 */
     public static final class StopMove {
@@ -42,7 +45,7 @@ public final class Trade {
 
     /** 建立與修改時用的可變欄位，只在這個套件裡流通。 */
     static final class Fields {
-        String id, symbol, note = "";
+        String id, symbol, note = "", from, hedge;
         Strategy strategy;
         Market market;
         Direction direction;
@@ -55,6 +58,7 @@ public final class Trade {
         BigDecimal exit;
         Long closedAt;
         ExitReason exitReason;
+        Keep keep = Keep.RULE;
     }
 
     public final String id, symbol;
@@ -80,6 +84,13 @@ public final class Trade {
     public final Long closedAt;
     public final ExitReason exitReason;
     public final String note;
+    /** 從哪一筆分出來的；不是分出來的是 null。匯入時靠它認出「另一支手機賣掉的就是這一筆的一部分」。 */
+    final String from;
+    /** 幣本位平倉時，因為哪一筆避險單而買進或賣掉的；不是就是 null。 */
+    final String hedge;
+    /** 長期現貨裡，使用者說要自己長抱、不照規則賣的：不提醒賣出，也不算進長期成績。 */
+    public final boolean own;
+    public final Keep keep;
 
     Trade(Fields f) {
         id = f.id;
@@ -100,6 +111,10 @@ public final class Trade {
         closedAt = f.closedAt;
         exitReason = f.exitReason;
         note = f.note;
+        from = f.from;
+        hedge = f.hedge;
+        keep = f.keep;
+        own = keep.own();
     }
 
     Fields edit() {
@@ -122,6 +137,9 @@ public final class Trade {
         f.closedAt = closedAt;
         f.exitReason = exitReason;
         f.note = note;
+        f.from = from;
+        f.hedge = hedge;
+        f.keep = keep;
         return f;
     }
 
@@ -212,12 +230,12 @@ public final class Trade {
         BigDecimal stop = currentStop();
         return new Holding(id, symbol, strategy, market, direction, entry.doubleValue(), qty.doubleValue(),
                 stop == null ? Double.NaN : stop.doubleValue(), occupiedRisk(), cashUsed().doubleValue(), openedAt,
-                stops.isEmpty() ? openedAt : stops.get(stops.size() - 1).at);
+                stops.isEmpty() ? openedAt : stops.get(stops.size() - 1).at, keep);
     }
 
     private List<Object> all() {
         return Arrays.asList(id, symbol, strategy, market, direction, entry, qty, openedAt, costRate, equity, risk,
-                rewardRisk, stops, violations, exit, closedAt, exitReason, note);
+                rewardRisk, stops, violations, exit, closedAt, exitReason, note, from, hedge, keep);
     }
 
     /** 每個欄位都一樣才算一樣；匯入時靠這個分辨「重複」和「衝突」。 */

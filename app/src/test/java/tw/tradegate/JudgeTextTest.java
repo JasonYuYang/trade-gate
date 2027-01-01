@@ -147,6 +147,148 @@ public class JudgeTextTest {
         assertTrue(JudgeText.longReasons(m.row("BTCUSDT"), 10_000.0).get(0).contains("20 日持有"));
     }
 
+    /** 首頁那句只看中期和短期；長期可以買或要賣時，不能只看到「沒有可以開的單」。 */
+    @Test public void homeAlsoSaysWhatLongTermNeeds() {
+        m.trend.put("BTCUSDT", 1);
+        m.trend.put("ETHUSDT", -1);
+        m.refresh();
+        assertNull("沒填總資金，不能說可以買", Words.longTermToday(m.app.board()));
+        m.app.settings.setEquity(10_000.0);
+        assertEquals("長期（現貨）：BTC 低於目標，可以買", Words.longTermToday(m.app.board()));
+        m.now += 2 * 86_400_000L;
+        assertNull("資料不是今天的，不能說可以買", Words.longTermToday(m.app.board()));
+    }
+
+    /** docs/hedge.md 驗收 1：套牢的長期現貨不擋訊號空單，首頁、清單、小工具說的一樣，記下去沒有違規。 */
+    @Test public void longTermSpotDoesNotHideAShortSignal() {
+        m.trend.put("BTCUSDT", -1);
+        m.app.settings.setEquity(100_000.0);
+        m.refresh();
+        tw.tradegate.core.ledger.OpenRequest q = new tw.tradegate.core.ledger.OpenRequest();
+        q.symbol = "BTCUSDT";
+        q.strategy = tw.tradegate.rules.Strategy.LONG_TERM;
+        q.direction = tw.tradegate.rules.Direction.LONG;
+        q.entry = new java.math.BigDecimal("120000");
+        q.qty = new java.math.BigDecimal("0.9");
+        q.equity = new java.math.BigDecimal("200000");
+        q.openedAt = m.now - 1000;
+        m.app.ledger().open(q);
+        Board b = m.app.board();
+        Board.Row r = m.row("BTCUSDT");
+        assertEquals(Plan.Verdict.OPEN, r.mid.verdict);
+        assertEquals("有 1 個幣可以開單", Words.today(b));
+        assertTrue(Words.counts(b), Words.counts(b).startsWith("可開 1・持倉 1"));
+        assertEquals("可開空", Tile.of(r, true).pill());
+        assertTrue(Tile.of(r, true).lines().toString(), Tile.of(r, true).lines().toString().contains("長期目標 0%，要賣出"));
+        assertEquals("可開空", Face.tight(r, true).get(1).text());
+        assertNull("資金夠：現貨用現價算", mid("BTCUSDT").none());
+        tw.tradegate.core.ledger.TradeForm f = tw.tradegate.core.ledger.TradeForm.from(r, tw.tradegate.rules.Strategy.MID, m.app.settings);
+        java.util.Map<String, Double> prices = java.util.Map.of("BTCUSDT", r.coin.price.value);
+        tw.tradegate.core.ledger.OpenRequest s = f.check(m.now, List.of("BTCUSDT"), f.filters(r.coin), m.app.ledger().account(null, prices)).request;
+        s.prices = prices;
+        assertEquals(List.of(), m.app.ledger().open(s).violations);
+        assertEquals("這個幣已經有空單，就不再叫人開", 0, m.app.board().openCount());
+    }
+
+    private void hedge(String entry, String size, String margin, String above) {
+        tw.tradegate.core.ledger.HedgeRequest h = new tw.tradegate.core.ledger.HedgeRequest();
+        h.symbol = "BTCUSDT";
+        h.kind = tw.tradegate.core.ledger.Hedge.Kind.USDT;
+        h.entry = new java.math.BigDecimal(entry);
+        h.size = new java.math.BigDecimal(size);
+        h.margin = new java.math.BigDecimal(margin);
+        h.closeAbove = above == null ? null : new java.math.BigDecimal(above);
+        h.openedAt = m.now - 1000;
+        m.app.ledger().openHedge(h);
+    }
+
+    private tw.tradegate.core.ledger.OpenRequest request(tw.tradegate.rules.Strategy s, tw.tradegate.rules.Direction d,
+                                                         String entry, String stop, String qty) {
+        tw.tradegate.core.ledger.OpenRequest q = new tw.tradegate.core.ledger.OpenRequest();
+        q.symbol = "BTCUSDT";
+        q.strategy = s;
+        q.direction = d;
+        q.entry = new java.math.BigDecimal(entry);
+        q.stop = stop == null ? null : new java.math.BigDecimal(stop);
+        q.qty = new java.math.BigDecimal(qty);
+        q.equity = new java.math.BigDecimal("1000000");
+        q.risk = 0.005;
+        q.rewardRisk = 3.0;
+        q.openedAt = m.now - 2 * 86_400_000L;
+        return q;
+    }
+
+    private static String say(List<Face.Piece> all) {
+        StringBuilder b = new StringBuilder();
+        for (Face.Piece p : all) b.append(p.text()).append('|');
+        return b.toString();
+    }
+
+    /** 碰到止損和避險要處理常常同時發生，小工具兩件都要說。 */
+    @Test public void widgetsSayBothTheStopAndTheHedge() {
+        m.refresh();
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.LONG_TERM, tw.tradegate.rules.Direction.LONG, "90000", null, "2"));
+        hedge("80000", "1", "40000", "86000");
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.MID, tw.tradegate.rules.Direction.SHORT, "80000", "85000", "0.5"));
+        Board.Row r = m.row("BTCUSDT");
+        assertTrue(say(Face.brief(r)), say(Face.brief(r)).contains("照計畫該收掉避險空單") && say(Face.brief(r)).contains("止損 85,000"));
+        assertTrue(say(Face.tight(r, true)), say(Face.tight(r, true)).contains("止損和避險要處理"));
+    }
+
+    /** 全倉時訊號空單和避險是同一個倉位：併起來的強平價到了，首頁和存之前都要說。 */
+    @Test public void mergedLiquidationIsWarnedEverywhere() {
+        m.refresh();
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.LONG_TERM, tw.tradegate.rules.Direction.LONG, "90000", null, "2"));
+        hedge("80000", "1", "10000", null);
+        assertEquals("避險空單 1 顆", Words.hedge(m.row("BTCUSDT")));
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.MID, tw.tradegate.rules.Direction.SHORT, "80000", "95000", "1"));
+        // 單獨看 89,552；併起來 (80,000 × 2 + 10,000) ÷ 2.01 = 84,577，現價 87,000
+        assertTrue(Words.hedge(m.row("BTCUSDT")).startsWith("如果是全倉"));
+        assertTrue(m.row("BTCUSDT").needsAction());
+        String all = HedgeText.outcome(m.app.ledger().exposure("BTCUSDT"), tw.tradegate.core.ledger.Hedge.Kind.USDT,
+                new java.math.BigDecimal("87000"), true).toString();
+        assertTrue(all, all.contains("強平價約 84,577，現價已經超過了"));
+    }
+
+    /** 首頁說「有 1 個幣可以開單」，清單和小工具就要找得到是哪個，並說先處理哪一件。 */
+    @Test public void openSignalIsNamedEvenWhenTheHedgeNeedsWork() {
+        m.trend.put("BTCUSDT", -1);
+        m.app.settings.setEquity(1_000_000.0);
+        m.refresh();
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.LONG_TERM, tw.tradegate.rules.Direction.LONG, "90000", null, "2"));
+        hedge("80000", "0.5", "40000", "86000");
+        Board b = m.app.board();
+        Board.Row r = m.row("BTCUSDT");
+        assertEquals("有 1 個幣可以開單", Words.today(b));
+        String want = "今天另有訊號：可開空。先處理好避險空單再看";
+        assertEquals("要處理", Tile.of(r, true).pill());
+        assertTrue(Tile.of(r, true).lines().toString().contains(want));
+        assertTrue(say(Face.brief(r)).contains(want));
+    }
+
+    /** 有長期現貨時，做空訊號「無法判斷」也不能被「持倉」蓋掉。 */
+    @Test public void unknownShortIsNotHiddenByLongTermSpot() {
+        m.trend.put("BTCUSDT", -1);
+        m.app.settings.setEquity(1_000_000.0);
+        m.futuresBlocked = true;
+        m.refresh();
+        assertEquals("無法判斷", Tile.of(m.row("BTCUSDT"), true).pill());
+        m.app.ledger().open(request(tw.tradegate.rules.Strategy.LONG_TERM, tw.tradegate.rules.Direction.LONG, "90000", null, "2"));
+        assertEquals("無法判斷", Tile.of(m.row("BTCUSDT"), true).pill());
+        assertTrue(Words.counts(m.app.board()), Words.counts(m.app.board()).contains("無法判斷 1"));
+    }
+
+    @Test public void longTermSaysWhenToSell() {
+        m.trend.put("BTCUSDT", 1);
+        m.trend.put("ETHUSDT", -1);
+        m.refresh();
+        tw.tradegate.rules.LongTerm.Reading l = m.row("BTCUSDT").check.longTerm;
+        String all = JudgeText.longReasons(m.row("BTCUSDT"), 10_000.0).toString();
+        assertTrue(all, all.contains("下一根日線收盤低於 " + Words.price(l.sellBelow) + " 就全部賣出"));
+        assertTrue(all, all.contains("低於 " + Words.price(l.reduceBelow) + " 先減少"));
+        assertFalse(JudgeText.longReasons(m.row("ETHUSDT"), 10_000.0).toString().contains("就全部賣出"));
+    }
+
     @Test public void plainWordsMatchTheRules() {
         m.trend.put("SOLUSDT", 1);
         m.refresh();

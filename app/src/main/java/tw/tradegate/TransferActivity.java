@@ -137,6 +137,7 @@ public class TransferActivity extends BaseActivity {
         out.addView(Ui.button(this, "匯出 JSON（可以再匯入）", true, () -> create(JSON, "application/json", "json")), Ui.gap(this, 10));
         out.addView(Ui.note(this, "含觀察清單，不含設定裡的總資金和風險。"), Ui.gap(this, 4));
         out.addView(Ui.button(this, "匯出 CSV（給試算表看）", false, () -> create(CSV, "text/csv", "csv")), Ui.gap(this, 10));
+        out.addView(Ui.note(this, "CSV 不含避險空單；要完整備份請用 JSON。"), Ui.gap(this, 4));
         content.addView(out, Ui.gap(this, 8));
 
         LinearLayout in = Ui.card(this);
@@ -352,6 +353,7 @@ public class TransferActivity extends BaseActivity {
         Watchlist w = app.watchlist();
         Set<String> held = new LinkedHashSet<>();
         for (Holding h : app.ledger().holdings()) held.add(h.symbol);
+        held.addAll(app.ledger().exposures().keySet());
         if (fragment != null) {
             Watchlist.Imported i = w.importJson(fragment, held);
             if (!i.ok) out.add("檔案裡的觀察清單看不懂，清單沒有動");

@@ -1,5 +1,6 @@
 package tw.tradegate.core.ledger;
 
+import tw.tradegate.core.Keep;
 import tw.tradegate.core.Settings;
 import tw.tradegate.core.board.Board;
 import tw.tradegate.core.board.Plan;
@@ -48,6 +49,8 @@ public final class TradeForm {
     public String symbol = "", entry = "", qty = "", stop = "", equity = "", risk = "", rewardRisk = "", note = "";
     public Strategy strategy = Strategy.MID;
     public Direction direction = Direction.LONG;
+    /** 長期：照規則，還是自己長抱。null 是還沒選，當成照規則。 */
+    public Keep keep;
     /** 進場時間；null 是「現在」，存檔那一刻才決定。 */
     public Long at;
 
@@ -105,12 +108,18 @@ public final class TradeForm {
         if (price == null) return;
         entry = Amounts.plain(price);
         Filters f = r.coin.filters.value;
+        if (r.offRule()) return; // 不照規則，就不幫他算要補多少
         if (f == null || r.longShare == null || r.check.longTerm.target <= r.longShare) return;
         BigDecimal q = BigDecimal.valueOf((r.check.longTerm.target - r.longShare) * s.equity() / price)
                 .divide(f.stepSize, 0, RoundingMode.DOWN).multiply(f.stepSize);
         if (q.compareTo(f.minQty) >= 0 && q.multiply(BigDecimal.valueOf(price)).compareTo(f.minNotional) >= 0) {
             qty = Amounts.plain(q);
         }
+    }
+
+    /** 沒選就是照規則，不跟著手上的猜：猜錯的話，該賣時不會提醒。 */
+    public Keep keep() {
+        return longTerm() && keep != null ? keep : Keep.RULE;
     }
 
     public boolean longTerm() {
@@ -174,6 +183,7 @@ public final class TradeForm {
         q.strategy = strategy;
         q.direction = direction;
         q.note = note.trim();
+        q.keep = keep();
         q.openedAt = at == null ? now : at;
         if (symbol.isEmpty()) bad.put(Field.SYMBOL, "請選一個幣");
         else if (!known.contains(symbol)) bad.put(Field.SYMBOL, "這個幣不在觀察清單，請先加回清單");
@@ -231,6 +241,7 @@ public final class TradeForm {
         m.put("strategy", strategy.name());
         m.put("direction", direction.name());
         if (at != null) m.put("at", at.toString());
+        if (keep != null) m.put("keep", keep.name());
         if (planned) {
             m.put("signalAt", String.valueOf(signalAt));
             m.put("signalClose", signalClose);
@@ -254,6 +265,7 @@ public final class TradeForm {
         f.strategy = Strategy.valueOf(m.get("strategy"));
         f.direction = Direction.valueOf(m.get("direction"));
         f.at = m.containsKey("at") ? Long.valueOf(m.get("at")) : null;
+        f.keep = m.containsKey("keep") ? Keep.valueOf(m.get("keep")) : null;
         f.planned = m.containsKey("signalAt");
         if (f.planned) {
             f.signalAt = Long.parseLong(m.get("signalAt"));
