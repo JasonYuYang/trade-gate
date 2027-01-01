@@ -669,6 +669,22 @@ public class LedgerPagesTest {
         assertEquals(tw.tradegate.core.ledger.Exposure.Touched.NONE, btc().hedgeTouched);
     }
 
+    /** 標題叫人去確認還在不在時，一定要教怎麼處理，就算現價也過了收掉價。 */
+    @Test
+    public void touchedCardSaysWhatToDo() {
+        spot();
+        Hedge h = openHedge(NOW - HR);
+        Ledger.HedgeEdit e = new Ledger.HedgeEdit();
+        e.closeAbove = new BigDecimal("99");
+        app.ledger().editHedge(h.id, e);
+        spike = 130;
+        barCloses();
+        try (ActivityController<LedgerActivity> c = Robolectric.buildActivity(LedgerActivity.class).setup()) {
+            waitFor(c.get(), "價格碰過估算的強平價");
+            assertNotNull(find(c.get(), HedgeText.TOUCHED));
+        }
+    }
+
     /** 這根還沒收盤時存過修改，收盤後發現衝過強平價，一樣要提醒。 */
     @Test
     public void editBeforeTheBarClosesDoesNotHideTheSpike() {
