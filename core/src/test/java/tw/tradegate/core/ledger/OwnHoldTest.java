@@ -143,6 +143,20 @@ public class OwnHoldTest {
         rejects(Code.BAD_FILE, () -> new L().ledger.importJson(ledger.exportJson(null).replace("OWN_BUY", "HUH")));
     }
 
+    /** 兩種避險都有：押的幣只有平幣本位才拿得回來，USDT 本位的顆數不能算進去。照說的平完，真的夠押、夠抵。 */
+    @Test
+    public void closingAsToldFreesEnough() {
+        OpenRequest q = longTerm("BTCUSDT");
+        q.qty = d("5");
+        ledger.open(q);
+        ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.USDT, "100", "2", "200"));
+        Hedge coin = ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.COIN, "100", "1", "4"));
+        Exposure e = ledger.exposure("BTCUSDT");
+        assertEquals(0, e.closeFirst(d("5")).signum());
+        assertEquals("多押 1 顆，平四分之一", 0, e.closeFirst(d("3")).compareTo(d("0.25").multiply(coin.coins())));
+        assertEquals("全部賣就全部平", 0, e.closeFirst(d("0")).compareTo(e.hedged));
+    }
+
     // ---- 匯入後同一種避險有兩筆 ----
 
     /** 照畫面教的做：先刪一筆，再把剩下的改成合計，不會留下「超過現貨」。 */
