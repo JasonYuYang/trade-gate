@@ -400,6 +400,8 @@ public class TradeActivity extends BaseActivity {
         c.addView(Ui.heading(this, Words.base(t.symbol) + "　" + LedgerWords.kind(t)));
         if (mode.equals(NOTE)) {
             if (keepable()) {
+                c.addView(Ui.note(this, "進場 " + Words.price(t.entry.doubleValue()) + "・" + Amounts.plain(t.qty) + " 顆・"
+                        + LedgerWords.when(t.openedAt, App.get(this).clock.now(), zone)), Ui.gap(this, 4));
                 keep(c, own == null ? t.own : own, v -> own = v);
                 if (around.lots > 1 && own != null) {
                     String[] which = {"只有這一筆", Words.base(t.symbol) + " 的長期全部（" + around.lots + " 筆）"};
@@ -412,7 +414,8 @@ public class TradeActivity extends BaseActivity {
             e.setMinLines(3);
             return;
         }
-        if (around.advice != null) c.addView(Ui.body(this, Words.stop(around.advice)), Ui.gap(this, 4));
+        Board.Row row = around.rows.get(t.symbol);
+        if (around.advice != null) c.addView(Ui.body(this, Face.stopWords(around.advice, row, false)), Ui.gap(this, 4));
         c.addView(Ui.pair(this, "進場價", Words.price(t.entry.doubleValue())), Ui.gap(this, 6));
         if (t.currentStop() != null) c.addView(Ui.pair(this, "現在的止損", Words.price(t.currentStop().doubleValue())));
         boolean move = mode.equals(MOVE);

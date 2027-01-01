@@ -103,7 +103,7 @@ final class App {
             double risk = settings.risk();
             return new Board.Book(l.holdings(), l.account(equity, prices), l.stats(Strategy.MID, coins, risk).level,
                     l.stats(Strategy.SHORT, coins, risk).level, l.stats(Strategy.LONG_TERM, coins, risk).level,
-                    l.exposures());
+                    l.exposures(), l.soldByRule());
         } catch (RuntimeException e) {
             android.util.Log.w("trade-gate", "ledger unreadable", e);
             return Board.Book.unreadable(equity);

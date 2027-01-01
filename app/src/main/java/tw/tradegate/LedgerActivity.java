@@ -51,6 +51,8 @@ public class LedgerActivity extends BaseActivity {
         final List<Hedge> pastHedges = new ArrayList<>();
         final Map<String, Board.Row> rows = new HashMap<>();
         /** 長期的單：今天的狀態，和什麼時候賣。 */
+        /** 照長期規則今天要賣的。 */
+        final java.util.Set<String> mustSell = new java.util.HashSet<>();
         final Map<String, String> words = new HashMap<>(), sell = new HashMap<>();
         final List<Stats> stats = new ArrayList<>();
     }
@@ -105,6 +107,7 @@ public class LedgerActivity extends BaseActivity {
                     p.advice.put(a.holding.id, a);
                     if (a.action == StopAdvice.Action.NONE) {
                         p.words.put(a.holding.id, Face.stopWords(a, r, false));
+                        if (Face.sell(a, r)) p.mustSell.add(a.holding.id);
                         if (Face.sell(a, r)) p.sell.put(a.holding.id, "想自己長抱、不照規則賣，按「修改」可以改。");
                         else if (!a.holding.own) p.sell.put(a.holding.id, Words.longTermSell(r.check.longTerm));
                     }
@@ -113,7 +116,7 @@ public class LedgerActivity extends BaseActivity {
             }
             List<String> coins = app.watchlist().symbols();
             for (Strategy s : Strategy.values()) p.stats.add(l.stats(s, coins, app.settings.risk()));
-            p.open.sort(Comparator.comparingInt(t -> urgent(p.advice.get(t.id)) ? 0 : 1));
+            p.open.sort(Comparator.comparingInt(t -> order(t, p)));
             p.closed.sort(Comparator.comparingLong((Trade t) -> t.closedAt).reversed());
         } catch (LedgerException e) {
             p.error = LedgerWords.error(e.code);
@@ -122,6 +125,11 @@ public class LedgerActivity extends BaseActivity {
             p.error = "讀不到帳本檔案。請重開 App 再試一次";
         }
         return p;
+    }
+
+    /** 越前面越該先看：要動手的止損、照長期規則要賣的、其他。 */
+    private static int order(Trade t, Page p) {
+        return urgent(p.advice.get(t.id)) ? 0 : p.mustSell.contains(t.id) ? 1 : 2;
     }
 
     private static boolean urgent(StopAdvice a) {
@@ -213,7 +221,8 @@ public class LedgerActivity extends BaseActivity {
         } else if (urgent(a) || a.action == StopAdvice.Action.NO_DATA) {
             c.addView(Ui.warn(this, Words.stop(a)), Ui.gap(this, 4));
         } else {
-            c.addView(Ui.body(this, p.words.getOrDefault(t.id, Words.stop(a))), Ui.gap(this, 4));
+            String words = p.words.getOrDefault(t.id, Words.stop(a));
+            c.addView(p.mustSell.contains(t.id) ? Ui.warn(this, words) : Ui.body(this, words), Ui.gap(this, 4));
             if (p.sell.get(t.id) != null) c.addView(Ui.note(this, p.sell.get(t.id)), Ui.gap(this, 2));
         }
         if (p.due.get(t.id) != null) {

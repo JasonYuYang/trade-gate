@@ -257,6 +257,52 @@ public class BoardTest {
         assertNull("自己長抱的已經很多，不再叫人買", Words.longTermToday(board(book(lot("BTCUSDT", 90, true), lot("BTCUSDT", 1, false)), "BTCUSDT")));
     }
 
+    /** 一半長抱、一半照規則的人，照規則賣完之後：不叫他賣剩下的，但規則說可以買時要說。 */
+    @Test
+    public void ruleStillSpeaksAfterTheRuleLotsAreSold() {
+        down.add("ETHUSDT");
+        up.add("BTCUSDT");
+        Holding eth = lot("ETHUSDT", 1, true), btc = lot("BTCUSDT", 1, true), lots = lot("BTCUSDT", 90, true);
+        assertNull(Words.longTermToday(board(sold(eth), "ETHUSDT")));
+        Board b = board(sold(btc), "BTCUSDT");
+        assertEquals("長期（現貨）：BTC 低於目標，可以買", Words.longTermToday(b));
+        assertTrue(b.rows.get(0).onlyOwn() && !b.rows.get(0).offRule());
+        b = board(sold(lots), "BTCUSDT");
+        assertEquals(tw.tradegate.rules.LongTerm.Advice.HOLD, b.rows.get(0).longAdvice);
+    }
+
+    private static Board.Book sold(Holding h) {
+        Board.Book b = book(h);
+        return new Board.Book(b.holdings, b.account, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL,
+                java.util.Map.of(), java.util.Set.of(h.symbol));
+    }
+
+    /** 賣掉照規則的之後，剩下的夠抵避險、也夠押，就不必先平避險。 */
+    @Test
+    public void hedgeIsClosedFirstOnlyWhenTheRestCannotCoverIt() {
+        down.add("ETHUSDT");
+        assertEquals("長期（現貨）：ETH（自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 5));
+        assertEquals("長期（現貨）：ETH（先平避險空單；自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 4.9));
+        assertEquals("長期（現貨）：ETH（自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.COIN, "10", "3", 3));
+        assertEquals("空單只有 1 顆，但押了 3 顆", "長期（現貨）：ETH（先平避險空單；自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.COIN, "10", "3", 2));
+        assertEquals("長期（現貨）：ETH（先平避險空單） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 0));
+    }
+
+    private String mixedHedge(Hedge.Kind kind, String size, String margin, double own) {
+        Ledger l = new Ledger(new tw.tradegate.core.Fakes.MemoryKv(), () -> NOW);
+        HedgeRequest h = new HedgeRequest();
+        h.symbol = "ETHUSDT";
+        h.kind = kind;
+        h.entry = new BigDecimal("100");
+        h.size = new BigDecimal(size);
+        h.margin = new BigDecimal(margin);
+        h.openedAt = NOW - DAY;
+        l.openHedge(h);
+        Board.Book b = own == 0 ? book(lot("ETHUSDT", 9, false)) : book(lot("ETHUSDT", own, true), lot("ETHUSDT", 9, false));
+        return Words.longTermToday(board(new Board.Book(b.holdings, b.account, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL,
+                DrawdownLines.Level.NORMAL, l.exposures()), "ETHUSDT"));
+    }
+
     /** 避險空單三種要處理的情況，各自都要跳出來；沒事的時候不吵。 */
     @Test
     public void hedgeTroubleIsRaisedForEachReason() {

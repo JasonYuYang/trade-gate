@@ -279,7 +279,7 @@ public class LedgerPagesTest {
         Trade b = app.ledger().open(q);
         shots("ledger-must-sell", LedgerActivity.class, null, "長期目標 0%，要賣出", x -> assertNotNull(find(x, "按「修改」可以改")));
         Intent edit = TradeActivity.on(context(), TradeActivity.NOTE, a.id).putExtra(TradeActivity.KEEPING, true);
-        shots("hold-edit", TradeActivity.class, edit, "這筆怎麼抱", x -> assertNotNull(find(x, "修改長期現貨")));
+        shots("hold-edit", TradeActivity.class, edit, "這筆怎麼抱", x -> assertNotNull(find(x, "修改長期現貨") != null && find(x, "進場 98.5・200 顆・") != null ? x : null));
         app.ledger().describe(a.id, "", true, false);
         shots("ledger-hold-mixed", LedgerActivity.class, null, "自己長抱，不照規則賣", x -> assertNotNull(find(x, "長期目標 0%，照規則的要賣出")));
         shots("main-hold-mixed", MainActivity.class, null, "BTC（自己長抱的除外） 要賣出", null);
@@ -292,6 +292,24 @@ public class LedgerPagesTest {
         shots("main-hold", MainActivity.class, null, "自己長抱，不照規則賣", x -> assertNull(find(x, "要賣出")));
         app.ledger().close(b.id, new BigDecimal("50"), NOW, Trade.ExitReason.MANUAL);
         shots("ledger-hold-sold", LedgerActivity.class, null, "另有自己長抱的 1 筆", null);
+    }
+
+    /** 一半長抱、一半照規則：照規則賣完之後，新買的預設照規則，判斷頁也說得通。 */
+    @Test
+    public void ruleBuyerIsNotTurnedIntoAHoarder() {
+        app.ledger().describe(spot().id, "", true, false);
+        OpenRequest q = request("BTCUSDT", NOW - 2 * DAY);
+        q.strategy = Strategy.LONG_TERM;
+        q.stop = null;
+        q.qty = new BigDecimal("1");
+        q.equity = new BigDecimal("30000");
+        Trade rule = app.ledger().open(q);
+        shots("trade-close-rule", TradeActivity.class, TradeActivity.on(context(), TradeActivity.CLOSE, rule.id), "照規則的要賣出", null);
+        app.ledger().close(rule.id, new BigDecimal("100"), NOW, Trade.ExitReason.REBALANCE);
+        Board.Row r = app.board().rows.get(0);
+        assertFalse(TradeForm.from(r, Strategy.LONG_TERM, app.settings).own(r));
+        assertEquals("自己長抱", JudgeText.longVerdict(r));
+        assertTrue(JudgeText.longReasons(r, 30_000.0).toString().contains("低於目標時還是會說可以買"));
     }
 
     /** 新買的預設跟手上的一樣；選了就照選的，旋轉也不會不見。 */

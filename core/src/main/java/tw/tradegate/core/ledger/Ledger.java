@@ -357,6 +357,15 @@ public final class Ledger {
         return load().exposure(symbol(symbol));
     }
 
+    /** 長期照規則賣過的幣。這種人手上只剩自己長抱的時候，規則說可以買還是要告訴他。 */
+    public Set<String> soldByRule() {
+        Set<String> out = new HashSet<>();
+        for (Trade t : load().trades) {
+            if (!t.isOpen() && !t.own && t.strategy == Strategy.LONG_TERM && t.exitReason == Trade.ExitReason.REBALANCE) out.add(t.symbol);
+        }
+        return out;
+    }
+
     /** 有未平倉避險空單的幣。 */
     public Map<String, Exposure> exposures() {
         Book b = load();

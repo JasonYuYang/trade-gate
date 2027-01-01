@@ -320,8 +320,8 @@ public final class Words {
     public static String longTermToday(Board b) {
         List<String> sell = new ArrayList<>(), buy = new ArrayList<>();
         for (Board.Row r : b.rows) {
-            if (r.longAdvice == LongTerm.Advice.SELL_ALL) sell.add(base(r.symbol()) + (r.hedge == null ? r.mixed() ? "（自己長抱的除外）" : ""
-                    : r.mixed() ? "（先平避險空單；自己長抱的除外）" : "（先平避險空單）"));
+            if (r.longAdvice == LongTerm.Advice.SELL_ALL) sell.add(base(r.symbol()) + (r.hedgeFirst() ? r.mixed() ? "（先平避險空單；自己長抱的除外）" : "（先平避險空單）"
+                    : r.mixed() ? "（自己長抱的除外）" : ""));
             else if (r.longAdvice == LongTerm.Advice.ADJUST && r.longShare < r.check.longTerm.target
                     && r.block == CoinData.Block.NONE && b.longLevel != DrawdownLines.Level.STOP) buy.add(base(r.symbol()));
         }

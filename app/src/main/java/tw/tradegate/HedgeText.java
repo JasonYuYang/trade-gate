@@ -13,7 +13,7 @@ import java.util.List;
 /** 避險空單的文字。規格在 docs/hedge.md。 */
 final class HedgeText {
     static final String WHAT = "避險是少賠也少賺，不會讓下跌變成賺錢。這裡只幫你記帳和試算，不會建議什麼時候避險；規則也沒有回測過避險。";
-    static final String DOUBLED = "交易所裡，同一個幣、同一種合約只會有一筆。重複的那筆，按「修改」再按「整筆刪掉」。兩筆都是真的，就把一筆改成交易所顯示的合計，再刪掉另一筆。";
+    static final String DOUBLED = "交易所裡，同一個幣、同一種合約只會有一筆。先刪掉一筆：按「修改」，再按「整筆刪掉」。如果兩筆都是真的，再把剩下那筆的均價、數量和保證金改成交易所顯示的合計。";
     static final String SAME_POSITION = "你同時有避險空單。交易所通常會把同一個合約的空單併成一筆：止損單請填這筆的數量，不要選「全部平倉」，不然避險會一起被平掉。";
     static final String HOW = "手上有 BTC、ETH 現貨想避險：先把現貨記成「長期」，再按那張卡上的「避險」。";
 

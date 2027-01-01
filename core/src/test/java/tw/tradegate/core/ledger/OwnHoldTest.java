@@ -123,13 +123,42 @@ public class OwnHoldTest {
         }
     }
 
+    /** 只有照規則調整的才算「照規則賣過」；自己決定賣的、標自己長抱的、還沒賣的都不算。 */
+    @Test
+    public void onlyRuleSalesCount() {
+        Trade own = buy(true), manual = buy(false), rule = buy(false);
+        ledger.close(own.id, d("100"), T0 + HOUR, Trade.ExitReason.REBALANCE);
+        ledger.close(manual.id, d("100"), T0 + HOUR, Trade.ExitReason.MANUAL);
+        assertEquals(java.util.Set.of(), ledger.soldByRule());
+        ledger.close(rule.id, d("0.5"), d("100"), T0 + HOUR, Trade.ExitReason.REBALANCE);
+        assertEquals(java.util.Set.of("BTCUSDT"), ledger.soldByRule());
+    }
+
     // ---- 匯入後同一種避險有兩筆 ----
+
+    /** 照畫面教的做：先刪一筆，再把剩下的改成合計，不會留下「超過現貨」。 */
+    @Test
+    public void mergingAsToldLeavesNoMark() {
+        buy(true);
+        Hedge h = ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.USDT, "100", "0.5", "50"));
+        String file = ledger.exportJson(null);
+        ledger.deleteHedge(h.id);
+        Hedge mine = ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.USDT, "100", "0.4", "40"));
+        ledger.importJson(file);
+        ledger.deleteHedge(h.id);
+        Ledger.HedgeEdit e = new Ledger.HedgeEdit();
+        e.size = d("0.9");
+        e.margin = d("90");
+        assertFalse(ledger.editHedge(mine.id, e).beyondSpot);
+        assertNull(ledger.exposure("BTCUSDT").doubled());
+    }
 
     @Test
     public void importedDuplicateHedgeIsNamedUntilItIsFixed() {
         buy(true);
         Hedge h = ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.USDT, "100", "0.5", "50"));
         String backup = ledger.exportJson(null);
+        assertEquals("匯到空的手機只有一筆，不能亂警告", java.util.List.of(), new L().ledger.previewImport(backup).doubled);
         ledger.deleteHedge(h.id);
         Hedge again = ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.USDT, "100", "0.4", "50"));
         ImportReport r = ledger.previewImport(backup);

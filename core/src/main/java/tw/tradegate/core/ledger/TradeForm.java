@@ -107,7 +107,7 @@ public final class TradeForm {
         if (price == null) return;
         entry = Amounts.plain(price);
         Filters f = r.coin.filters.value;
-        if (r.onlyOwn()) return; // 不照規則，就不幫他算要補多少
+        if (r.offRule()) return; // 不照規則，就不幫他算要補多少
         if (f == null || r.longShare == null || r.check.longTerm.target <= r.longShare) return;
         BigDecimal q = BigDecimal.valueOf((r.check.longTerm.target - r.longShare) * s.equity() / price)
                 .divide(f.stepSize, 0, RoundingMode.DOWN).multiply(f.stepSize);
@@ -117,7 +117,7 @@ public final class TradeForm {
     }
 
     public boolean own(Board.Row r) {
-        return longTerm() && (own != null ? own : r != null && r.onlyOwn());
+        return longTerm() && (own != null ? own : r != null && r.offRule());
     }
 
     public boolean longTerm() {
