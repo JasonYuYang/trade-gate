@@ -84,7 +84,7 @@ final class Scene {
     /** 長期現貨，標成自己長抱。 */
     Scene keep(String symbol) {
         holdings.add(new Holding("id" + holdings.size(), symbol, Strategy.LONG_TERM, Market.SPOT, Direction.LONG, 100, 1,
-                Double.NaN, 0, 100, NOW - 10 * DAY, NOW - 10 * DAY, true));
+                Double.NaN, 0, 100, NOW - 10 * DAY, NOW - 10 * DAY, tw.tradegate.core.Keep.OWN));
         return this;
     }
 

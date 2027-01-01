@@ -1,5 +1,6 @@
 package tw.tradegate.core.ledger;
 
+import tw.tradegate.core.Keep;
 import tw.tradegate.core.Clock;
 import tw.tradegate.core.Holding;
 import tw.tradegate.core.Kv;
@@ -160,7 +161,7 @@ public final class Ledger {
         boolean longTerm = f.strategy == Strategy.LONG_TERM;
         if (longTerm) {
             if (q.stop != null) throw new LedgerException(Code.STOP_NOT_APPLICABLE, "long term has no stop");
-            f.own = q.own;
+            f.keep = q.keep;
         } else {
             BigDecimal stop = Decimals.positive(q.stop, "stop");
             if (wrongSide(f.direction, f.entry, stop)) throw new LedgerException(Code.STOP_WRONG_SIDE, "stop");
@@ -355,15 +356,6 @@ public final class Ledger {
     /** 這個幣的現貨和空單合起來看。 */
     public Exposure exposure(String symbol) {
         return load().exposure(symbol(symbol));
-    }
-
-    /** 長期照規則賣過的幣。這種人手上只剩自己長抱的時候，規則說可以買還是要告訴他。 */
-    public Set<String> soldByRule() {
-        Set<String> out = new HashSet<>();
-        for (Trade t : load().trades) {
-            if (!t.isOpen() && !t.own && t.strategy == Strategy.LONG_TERM && t.exitReason == Trade.ExitReason.REBALANCE) out.add(t.symbol);
-        }
-        return out;
     }
 
     /** 有未平倉避險空單的幣。 */
@@ -634,7 +626,7 @@ public final class Ledger {
             f.openedAt = h.closedAt;
             f.note = "幣本位避險賺到的幣";
             // 手上的都是自己長抱，賺到的幣也一樣；不然會突然叫人賣掉這一點點
-            f.own = b.allOwn(h.symbol);
+            f.keep = b.keep(h.symbol);
             b.trades.add(new Trade(f));
             return BigDecimal.ZERO;
         }
@@ -674,24 +666,24 @@ public final class Ledger {
     /**
      * 改備註；長期現貨還沒賣掉時，可以改成自己長抱或照規則。
      *
-     * @param own null 是不改
+     * @param keep null 是不改
      * @param all 這個幣還沒賣掉的長期現貨全部一起改
      */
-    public Trade describe(String id, String note, Boolean own, boolean all) {
+    public Trade describe(String id, String note, Keep keep, boolean all) {
         synchronized (LOCK) {
             Book b = load();
             int i = index(b, id);
             Trade.Fields f = b.trades.get(i).edit();
             f.note = note == null ? "" : note;
             b.trades.set(i, new Trade(f));
-            if (own != null) {
+            if (keep != null) {
                 openIndex(b, id);
-                if (f.strategy != Strategy.LONG_TERM) throw new LedgerException(Code.MARKET_NOT_ALLOWED, "own");
+                if (f.strategy != Strategy.LONG_TERM) throw new LedgerException(Code.MARKET_NOT_ALLOWED, "keep");
                 for (int j = 0; j < b.trades.size(); j++) {
                     Trade t = b.trades.get(j);
                     if (j != i && !(all && t.isOpen() && t.strategy == Strategy.LONG_TERM && t.symbol.equals(f.symbol))) continue;
                     Trade.Fields g = t.edit();
-                    g.own = own;
+                    g.keep = keep;
                     b.trades.set(j, new Trade(g));
                 }
             }

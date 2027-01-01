@@ -75,7 +75,7 @@ final class LedgerJson {
         if (!t.stops.isEmpty()) o.put("risk", plain(t.risk)).put("rewardRisk", plain(t.rewardRisk));
         if (t.from != null) o.put("from", t.from);
         if (t.hedge != null) o.put("hedge", t.hedge);
-        if (t.own) o.put("own", true);
+        if (t.own) o.put("keep", t.keep.name());
         if (!t.isOpen()) {
             o.put("exit", t.exit.toPlainString()).put("closedAt", t.closedAt.longValue())
                     .put("exitReason", t.exitReason.name());
@@ -247,8 +247,8 @@ final class LedgerJson {
         }
         boolean longTerm = f.strategy == Strategy.LONG_TERM;
         if (longTerm != f.stops.isEmpty()) throw bad("stops");
-        if (o.has("own")) f.own = flag(o, "own");
-        if (f.own && !longTerm) throw bad("own");
+        if (o.has("keep")) f.keep = pick(tw.tradegate.core.Keep.class, o, "keep");
+        if (f.keep.own() && !longTerm) throw bad("keep");
         if (longTerm && f.market != Market.SPOT) throw bad("long term is spot");
         if (f.market == Market.SPOT && f.direction != Direction.LONG) throw bad("spot is long only");
         if (!longTerm) {

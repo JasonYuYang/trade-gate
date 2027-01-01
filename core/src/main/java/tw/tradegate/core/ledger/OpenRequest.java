@@ -37,6 +37,6 @@ public final class OpenRequest {
     /** 現在的現價，用來算長期現貨占用多少資金；沒有的幣用買進價。 */
     public java.util.Map<String, Double> prices = java.util.Map.of();
     public String note;
-    /** 長期才能設：自己長抱，不照規則賣。 */
-    public boolean own;
+    /** 長期才能設：照規則，還是自己長抱。 */
+    public tw.tradegate.core.Keep keep = tw.tradegate.core.Keep.RULE;
 }

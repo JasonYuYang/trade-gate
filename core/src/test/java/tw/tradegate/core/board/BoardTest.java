@@ -234,7 +234,7 @@ public class BoardTest {
 
     private static Holding lot(String symbol, double qty, boolean own) {
         return new Holding(symbol + qty, symbol, Strategy.LONG_TERM, Market.SPOT, Direction.LONG, 100, qty,
-                Double.NaN, 0, 100 * qty, NOW - DAY, NOW - DAY, own);
+                Double.NaN, 0, 100 * qty, NOW - DAY, NOW - DAY, own ? tw.tradegate.core.Keep.OWN : tw.tradegate.core.Keep.RULE);
     }
 
     /** 自己長抱的不叫人賣、也不叫人再買；混著的只賣照規則的那部分，占比仍然全部算。 */
@@ -257,24 +257,22 @@ public class BoardTest {
         assertNull("自己長抱的已經很多，不再叫人買", Words.longTermToday(board(book(lot("BTCUSDT", 90, true), lot("BTCUSDT", 1, false)), "BTCUSDT")));
     }
 
-    /** 一半長抱、一半照規則的人，照規則賣完之後：不叫他賣剩下的，但規則說可以買時要說。 */
+    /** 選「可以買時提醒」：不叫他賣，低於目標時要說可以買；已經夠多就不說。 */
     @Test
-    public void ruleStillSpeaksAfterTheRuleLotsAreSold() {
+    public void ownHoldingCanStillAskWhenToBuy() {
         down.add("ETHUSDT");
         up.add("BTCUSDT");
-        Holding eth = lot("ETHUSDT", 1, true), btc = lot("BTCUSDT", 1, true), lots = lot("BTCUSDT", 90, true);
-        assertNull(Words.longTermToday(board(sold(eth), "ETHUSDT")));
-        Board b = board(sold(btc), "BTCUSDT");
+        assertNull(Words.longTermToday(board(book(ask("ETHUSDT", 1)), "ETHUSDT")));
+        Board b = board(book(ask("BTCUSDT", 1), lot("BTCUSDT", 2, true)), "BTCUSDT");
         assertEquals("長期（現貨）：BTC 低於目標，可以買", Words.longTermToday(b));
         assertTrue(b.rows.get(0).onlyOwn() && !b.rows.get(0).offRule());
-        b = board(sold(lots), "BTCUSDT");
+        b = board(book(ask("BTCUSDT", 90)), "BTCUSDT");
         assertEquals(tw.tradegate.rules.LongTerm.Advice.HOLD, b.rows.get(0).longAdvice);
     }
 
-    private static Board.Book sold(Holding h) {
-        Board.Book b = book(h);
-        return new Board.Book(b.holdings, b.account, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL,
-                java.util.Map.of(), java.util.Set.of(h.symbol));
+    private static Holding ask(String symbol, double qty) {
+        return new Holding(symbol + qty, symbol, Strategy.LONG_TERM, Market.SPOT, Direction.LONG, 100, qty,
+                Double.NaN, 0, 100 * qty, NOW - DAY, NOW - DAY, tw.tradegate.core.Keep.OWN_BUY);
     }
 
     /** 賣掉照規則的之後，剩下的夠抵避險、也夠押，就不必先平避險。 */
@@ -282,9 +280,9 @@ public class BoardTest {
     public void hedgeIsClosedFirstOnlyWhenTheRestCannotCoverIt() {
         down.add("ETHUSDT");
         assertEquals("長期（現貨）：ETH（自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 5));
-        assertEquals("長期（現貨）：ETH（先平避險空單；自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 4.9));
+        assertEquals("長期（現貨）：ETH（先平掉 1 顆避險空單；自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 4));
         assertEquals("長期（現貨）：ETH（自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.COIN, "10", "3", 3));
-        assertEquals("空單只有 1 顆，但押了 3 顆", "長期（現貨）：ETH（先平避險空單；自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.COIN, "10", "3", 2));
+        assertEquals("空單只有 1 顆，但押了 4 顆、只剩 3 顆：平四分之一", "長期（現貨）：ETH（先平掉 0.25 顆避險空單；自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.COIN, "10", "4", 3));
         assertEquals("長期（現貨）：ETH（先平避險空單） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 0));
     }
 

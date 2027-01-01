@@ -9,6 +9,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import tw.tradegate.core.Keep;
 import tw.tradegate.core.board.Board;
 import tw.tradegate.core.board.StopAdvice;
 import tw.tradegate.core.board.Words;
@@ -94,7 +95,7 @@ public class TradeActivity extends BaseActivity {
     private Long at;
     private Trade.ExitReason reason;
     /** 長期改成自己長抱或照規則；null 是還沒動。all 是這個幣的長期全部一起改。 */
-    private Boolean own;
+    private Keep keep;
     private boolean all;
     /** 存好之後要提醒的話；還沒存是 null。 */
     private String done;
@@ -130,7 +131,7 @@ public class TradeActivity extends BaseActivity {
             part = state.getString("part");
             at = state.containsKey("at") ? state.getLong("at") : null;
             reason = state.containsKey("reason") ? Trade.ExitReason.valueOf(state.getString("reason")) : null;
-            own = state.containsKey("own") ? state.getBoolean("own") : null;
+            keep = state.containsKey("keep") ? Keep.valueOf(state.getString("keep")) : null;
             all = state.getBoolean("all");
             done = state.getString("done");
             sameContract = state.getBoolean("same");
@@ -147,7 +148,7 @@ public class TradeActivity extends BaseActivity {
         out.putString("part", part);
         if (at != null) out.putLong("at", at);
         if (reason != null) out.putString("reason", reason.name());
-        if (own != null) out.putBoolean("own", own);
+        if (keep != null) out.putString("keep", keep.name());
         out.putBoolean("all", all);
         out.putString("done", done);
         out.putBoolean("same", sameContract);
@@ -294,7 +295,7 @@ public class TradeActivity extends BaseActivity {
             } else {
                 LedgerUi.error(c, errors.get(Field.DIRECTION));
                 c.addView(Ui.note(this, "長期只買現貨，不設止損；每次買進記一筆。只有 BTC、ETH。"), Ui.gap(this, 10));
-                keep(c, form.own(row), v -> form.own = v);
+                keep(c, form.keep(row), v -> form.keep = v);
             }
         }
 
@@ -328,13 +329,15 @@ public class TradeActivity extends BaseActivity {
         hints();
     }
 
-    private static final String[] KEEP = {"照長期規則", "自己長抱，不照規則賣"};
+    private static final String[] KEEP = {"照長期規則", "自己長抱，可以買時提醒", "自己長抱，都不提醒"};
 
     /** 照規則還是自己長抱。 */
-    private void keep(LinearLayout to, boolean now, java.util.function.Consumer<Boolean> set) {
-        LedgerUi.choice(to, "這筆怎麼抱", KEEP[now ? 1 : 0], KEEP, null, i -> pick(() -> set.accept(i == 1)));
-        to.addView(Ui.note(this, now ? "規則說要賣時，不會提醒你。跌再多也要自己決定；賣掉後的賺賠另外列，不算進長期成績。"
-                : "規則的目標變成 0% 時，會提醒你全部賣出。"), Ui.gap(this, 4));
+    private void keep(LinearLayout to, Keep now, java.util.function.Consumer<Keep> set) {
+        LedgerUi.choice(to, "這筆怎麼抱", KEEP[now.ordinal()], KEEP, null, i -> pick(() -> set.accept(Keep.values()[i])));
+        String alone = "跌再多也要自己決定；賣掉後的賺賠另外列，不算進長期成績。";
+        to.addView(Ui.note(this, now == Keep.RULE ? "規則的目標變成 0% 時，會提醒你全部賣出。"
+                : now == Keep.OWN_BUY ? "規則說要賣時，不會提醒你；低於目標時還是會說可以買。" + alone
+                : "規則說要賣時，不會提醒你。這個幣的長期全部都選這個，連可以買也不說。" + alone), Ui.gap(this, 4));
     }
 
     /** 備註頁這筆，可不可以改怎麼抱：還沒賣掉的長期才行。 */
@@ -402,8 +405,8 @@ public class TradeActivity extends BaseActivity {
             if (keepable()) {
                 c.addView(Ui.note(this, "進場 " + Words.price(t.entry.doubleValue()) + "・" + Amounts.plain(t.qty) + " 顆・"
                         + LedgerWords.when(t.openedAt, App.get(this).clock.now(), zone)), Ui.gap(this, 4));
-                keep(c, own == null ? t.own : own, v -> own = v);
-                if (around.lots > 1 && own != null) {
+                keep(c, keep == null ? t.keep : keep, v -> keep = v);
+                if (around.lots > 1 && keep != null) {
                     String[] which = {"只有這一筆", Words.base(t.symbol) + " 的長期全部（" + around.lots + " 筆）"};
                     LedgerUi.choice(c, "要改哪些", which[all ? 1 : 0], which, null, i -> pick(() -> all = i == 1));
                 }
@@ -476,13 +479,13 @@ public class TradeActivity extends BaseActivity {
         String p = price, n = note, size = part, id = getIntent().getStringExtra(ID);
         Long time = at;
         Trade.ExitReason why = reason;
-        Boolean keep = own;
+        Keep hold = keep;
         boolean every = all;
         load(() -> {
             Outcome o = new Outcome();
             o.problem = LedgerUi.attempt(() -> {
                 if (copy != null) open(app, copy, seen, o);
-                else edit(app, id, p, size, n, time, why, keep, every, seen, o);
+                else edit(app, id, p, size, n, time, why, hold, every, seen, o);
             });
             if (o.saved) LedgerUi.redraw(this);
             return o;
@@ -496,7 +499,7 @@ public class TradeActivity extends BaseActivity {
                 return;
             }
             Board.Row row = around.rows.get(f.symbol);
-            f.own = f.own(row);
+            f.keep = f.keep(row);
             Ledger l = app.ledger();
             TradeForm.Checked c = f.check(app.clock.now(), app.watchlist().symbols(), row == null ? null : f.filters(row.coin), l.account(null, around.prices));
             o.errors = c.errors;
@@ -510,7 +513,7 @@ public class TradeActivity extends BaseActivity {
         }
     }
 
-    private void edit(App app, String id, String text, String size, String newNote, Long time, Trade.ExitReason why, Boolean keep, boolean every, String seen, Outcome o) {
+    private void edit(App app, String id, String text, String size, String newNote, Long time, Trade.ExitReason why, Keep keep, boolean every, String seen, Outcome o) {
         Ledger l = app.ledger();
         if (mode.equals(NOTE)) {
             o.trade = l.describe(id, newNote.trim(), keep, every);

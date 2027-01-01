@@ -204,8 +204,8 @@ final class JudgeText {
         out.add("用 4 種天數的突破各看一次，" + l.onCount + " 種說持有：" + lines);
         out.add("所以目標是總資金的 " + Words.percent(l.target) + (equity == null ? "" : "，約 " + Words.usdt(l.target * equity) + " USDT"));
         String sell = Words.longTermSell(l);
-        if (r.onlyOwn()) out.add(r.offRule() ? "手上的長期都標成自己長抱，所以不提醒買，也不提醒賣；上面只是規則的看法"
-                : "手上剩下的都是自己長抱，不提醒賣。你照規則賣過，所以低於目標時還是會說可以買");
+        if (r.onlyOwn()) out.add(r.offRule() ? "手上的長期都標成自己長抱，所以不提醒買，也不提醒賣；上面只是規則的看法。想知道什麼時候可以買，到帳本按「修改」，選「可以買時提醒」"
+                : "手上的長期都標成自己長抱，不提醒賣；低於目標時會說可以買");
         else if (sell != null) out.add(sell + (r.mixed() ? "。自己長抱的不用" : ""));
         if (equity == null) out.add("還沒填總資金，不能和實際占比比較");
         else if (r.longShare == null) out.add("現貨價格未取得，不能和實際占比比較");

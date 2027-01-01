@@ -1,5 +1,6 @@
 package tw.tradegate.core.ledger;
 
+import tw.tradegate.core.Keep;
 import tw.tradegate.rules.Direction;
 import tw.tradegate.rules.Strategy;
 
@@ -53,15 +54,15 @@ final class Book {
         return false;
     }
 
-    /** 這個幣還沒賣掉的長期現貨，是不是全部都是自己長抱；沒有長期是 false。 */
-    boolean allOwn(String symbol) {
-        boolean any = false;
+    /** 新到手的幣要怎麼抱：還沒賣掉的長期現貨全部都是自己長抱，就跟著；不然照規則。 */
+    Keep keep(String symbol) {
+        Keep all = Keep.RULE;
         for (Trade t : trades) {
             if (!t.isOpen() || t.strategy != Strategy.LONG_TERM || !t.symbol.equals(symbol)) continue;
-            if (!t.own) return false;
-            any = true;
+            if (!t.own) return Keep.RULE;
+            if (all != Keep.OWN_BUY) all = t.keep;
         }
-        return any;
+        return all;
     }
 
     int hedgeIndex(String id) {

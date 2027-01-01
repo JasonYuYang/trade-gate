@@ -190,8 +190,8 @@ final class Face {
     }
 
     static String stopWords(StopAdvice s, Board.Row r, boolean label) {
-        String text = !sell(s, r) ? Words.stop(s) : !r.hedgeFirst() ? "長期目標 0%，" + (r.mixed() ? "照規則的要賣出" : "要賣出")
-                : "長期目標 0%；" + (r.mixed() ? "照規則的" : "") + "想賣，要先平避險空單";
+        String text = !sell(s, r) ? Words.stop(s) : Words.closeFirst(r).isEmpty() ? "長期目標 0%，" + (r.mixed() ? "照規則的要賣出" : "要賣出")
+                : "長期目標 0%；" + (r.mixed() ? "照規則的" : "") + "想賣，要" + Words.closeFirst(r);
         return label ? Words.strategy(s.holding.strategy) + "：" + text : text;
     }
 

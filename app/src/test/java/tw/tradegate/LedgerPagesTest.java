@@ -23,6 +23,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 
+import tw.tradegate.core.Keep;
 import tw.tradegate.core.Fakes;
 import tw.tradegate.core.Http;
 import tw.tradegate.core.board.Board;
@@ -280,10 +281,10 @@ public class LedgerPagesTest {
         shots("ledger-must-sell", LedgerActivity.class, null, "長期目標 0%，要賣出", x -> assertNotNull(find(x, "按「修改」可以改")));
         Intent edit = TradeActivity.on(context(), TradeActivity.NOTE, a.id).putExtra(TradeActivity.KEEPING, true);
         shots("hold-edit", TradeActivity.class, edit, "這筆怎麼抱", x -> assertNotNull(find(x, "修改長期現貨") != null && find(x, "進場 98.5・200 顆・") != null ? x : null));
-        app.ledger().describe(a.id, "", true, false);
+        app.ledger().describe(a.id, "", Keep.OWN, false);
         shots("ledger-hold-mixed", LedgerActivity.class, null, "自己長抱，不照規則賣", x -> assertNotNull(find(x, "長期目標 0%，照規則的要賣出")));
         shots("main-hold-mixed", MainActivity.class, null, "BTC（自己長抱的除外） 要賣出", null);
-        app.ledger().describe(a.id, "", true, true);
+        app.ledger().describe(a.id, "", Keep.OWN, true);
         assertTrue(app.ledger().trade(b.id).own);
         shots("ledger-hold", LedgerActivity.class, null, "自己長抱，不照規則賣", x -> {
             assertNull(find(x, "要賣出"));
@@ -294,39 +295,51 @@ public class LedgerPagesTest {
         shots("ledger-hold-sold", LedgerActivity.class, null, "另有自己長抱的 1 筆", null);
     }
 
-    /** 一半長抱、一半照規則：照規則賣完之後，新買的預設照規則，判斷頁也說得通。 */
+    /** 一半長抱、一半照規則又有避險：只叫他平掉多出來的；賣完之後看他選的提醒買，新買的預設照規則。 */
     @Test
-    public void ruleBuyerIsNotTurnedIntoAHoarder() {
-        app.ledger().describe(spot().id, "", true, false);
+    public void halfAndHalfIsToldHowMuchToClose() {
+        Trade core = spot();
+        app.ledger().describe(core.id, "", Keep.OWN_BUY, false);
         OpenRequest q = request("BTCUSDT", NOW - 2 * DAY);
         q.strategy = Strategy.LONG_TERM;
         q.stop = null;
-        q.qty = new BigDecimal("1");
-        q.equity = new BigDecimal("30000");
+        q.qty = new BigDecimal("100");
         Trade rule = app.ledger().open(q);
-        shots("trade-close-rule", TradeActivity.class, TradeActivity.on(context(), TradeActivity.CLOSE, rule.id), "照規則的要賣出", null);
+        tw.tradegate.core.ledger.HedgeRequest h = new tw.tradegate.core.ledger.HedgeRequest();
+        h.symbol = "BTCUSDT";
+        h.kind = Hedge.Kind.USDT;
+        h.entry = new BigDecimal("100");
+        h.size = new BigDecimal("220");
+        h.margin = new BigDecimal("15000");
+        h.openedAt = NOW - DAY;
+        app.ledger().openHedge(h);
+        shots("main-half-hedged", MainActivity.class, null, "BTC（先平掉 20 顆避險空單；自己長抱的除外） 要賣出", null);
+        shots("ledger-half-hedged", LedgerActivity.class, null, "照規則的想賣，要先平掉 20 顆避險空單", null);
+        shots("trade-close-rule", TradeActivity.class, TradeActivity.on(context(), TradeActivity.CLOSE, rule.id), "照規則的想賣，要先平掉 20 顆避險空單", null);
+        assertTrue(HedgeText.selling(app.ledger().exposures().get("BTCUSDT"), rule.qty).contains("有 20 顆避險空單"));
         app.ledger().close(rule.id, new BigDecimal("100"), NOW, Trade.ExitReason.REBALANCE);
         Board.Row r = app.board().rows.get(0);
-        assertFalse(TradeForm.from(r, Strategy.LONG_TERM, app.settings).own(r));
+        assertEquals(Keep.RULE, TradeForm.from(r, Strategy.LONG_TERM, app.settings).keep(r));
         assertEquals("自己長抱", JudgeText.longVerdict(r));
-        assertTrue(JudgeText.longReasons(r, 30_000.0).toString().contains("低於目標時還是會說可以買"));
+        assertTrue(JudgeText.longReasons(r, 30_000.0).toString().contains("低於目標時會說可以買"));
+        shots("hold-edit-buy", TradeActivity.class, TradeActivity.on(context(), TradeActivity.NOTE, core.id).putExtra(TradeActivity.KEEPING, true), "自己長抱，可以買時提醒", null);
     }
 
     /** 新買的預設跟手上的一樣；選了就照選的，旋轉也不會不見。 */
     @Test
     public void newLotFollowsWhatIsHeld() {
         Board.Row none = app.board().rows.get(0);
-        assertFalse(TradeForm.from(none, Strategy.LONG_TERM, app.settings).own(none));
-        app.ledger().describe(spot().id, "", true, false);
+        assertEquals(Keep.RULE, TradeForm.from(none, Strategy.LONG_TERM, app.settings).keep(none));
+        app.ledger().describe(spot().id, "", Keep.OWN, false);
         Board.Row held = app.board().rows.get(0);
         TradeForm f = TradeForm.from(held, Strategy.LONG_TERM, app.settings);
-        assertTrue(f.own(held));
+        assertEquals(Keep.OWN, f.keep(held));
         assertEquals("不照規則，不幫他算要補多少", "", f.qty);
-        f.own = false;
-        assertFalse(TradeForm.restore(f.save()).own(held));
+        f.keep = Keep.OWN_BUY;
+        assertEquals(Keep.OWN_BUY, TradeForm.restore(f.save()).keep(held));
         f.strategy = Strategy.MID;
-        f.own = true;
-        assertFalse(f.own(held));
+        f.keep = Keep.OWN;
+        assertEquals(Keep.RULE, f.keep(held));
         shots("trade-long-own", TradeActivity.class, TradeActivity.newTrade(context(), "BTCUSDT", Strategy.LONG_TERM), "規則說要賣時，不會提醒你", x -> {
             field(x, "數量").setText("2");
             tap(x, "記下來");

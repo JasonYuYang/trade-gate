@@ -72,8 +72,25 @@ public final class Exposure {
 
     /** 有幾顆避險空單沒有現貨可以抵；沒有是 0。 */
     public BigDecimal uncovered() {
-        BigDecimal over = hedged.subtract(spot);
-        return over.compareTo(hedged.multiply(TOLERANCE)) > 0 ? over : BigDecimal.ZERO;
+        return over(hedged, spot);
+    }
+
+    /**
+     * 現貨只剩 left 顆之前，要先平掉幾顆避險；不用是 0，全部都要平就是 hedged。
+     * 兩個原因取大的：剩下的抵不了空單；幣本位押的幣比剩下的多，要平掉才拿得回來（平幾成，就拿回幾成）。
+     */
+    public BigDecimal closeFirst(BigDecimal left) {
+        BigDecimal need = over(hedged, left), coins = BigDecimal.ZERO;
+        for (Hedge h : of(Hedge.Kind.COIN)) coins = coins.add(h.coins());
+        BigDecimal stuck = over(pledged, left);
+        if (stuck.signum() > 0) need = need.max(coins.multiply(stuck).divide(pledged, 8, java.math.RoundingMode.UP));
+        return need;
+    }
+
+    /** have 比 left 多幾顆；差一點點手續費不算。 */
+    public static BigDecimal over(BigDecimal have, BigDecimal left) {
+        BigDecimal over = have.subtract(left);
+        return over.compareTo(have.multiply(TOLERANCE)) > 0 ? over : BigDecimal.ZERO;
     }
 
     /** 全部抵掉之後等於持有幾顆；負的是淨空。 */

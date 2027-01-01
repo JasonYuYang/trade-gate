@@ -1,5 +1,6 @@
 package tw.tradegate.core.board;
 
+import tw.tradegate.core.Keep;
 import tw.tradegate.core.Holding;
 import tw.tradegate.core.Settings;
 import tw.tradegate.core.data.Calendar;
@@ -37,8 +38,6 @@ public final class Board {
         public final DrawdownLines.Level mid, shortTerm, longTerm;
         /** 有避險空單的幣，現貨和空單合起來看。 */
         public final Map<String, Exposure> hedged;
-        /** 長期照規則賣過的幣。 */
-        public final java.util.Set<String> soldByRule;
         /** false 表示帳本讀不到：其他欄位是空的，但不代表真的沒有持倉。 */
         public final boolean readable;
 
@@ -49,18 +48,11 @@ public final class Board {
 
         public Book(List<Holding> holdings, Allocator.Account account, DrawdownLines.Level mid,
                     DrawdownLines.Level shortTerm, DrawdownLines.Level longTerm, Map<String, Exposure> hedged) {
-            this(holdings, account, mid, shortTerm, longTerm, hedged, java.util.Set.of());
-        }
-
-        public Book(List<Holding> holdings, Allocator.Account account, DrawdownLines.Level mid, DrawdownLines.Level shortTerm,
-                    DrawdownLines.Level longTerm, Map<String, Exposure> hedged, java.util.Set<String> soldByRule) {
-            this(holdings, account, mid, shortTerm, longTerm, hedged, soldByRule, true);
+            this(holdings, account, mid, shortTerm, longTerm, hedged, true);
         }
 
         private Book(List<Holding> holdings, Allocator.Account account, DrawdownLines.Level mid,
-                     DrawdownLines.Level shortTerm, DrawdownLines.Level longTerm, Map<String, Exposure> hedged,
-                     java.util.Set<String> soldByRule, boolean readable) {
-            this.soldByRule = soldByRule;
+                     DrawdownLines.Level shortTerm, DrawdownLines.Level longTerm, Map<String, Exposure> hedged, boolean readable) {
             this.hedged = hedged;
             this.readable = readable;
             this.holdings = holdings;
@@ -83,7 +75,7 @@ public final class Board {
             Allocator.Account a = new Allocator.Account();
             a.equity = equity;
             return new Book(List.of(), a, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL,
-                    DrawdownLines.Level.NORMAL, Map.of(), java.util.Set.of(), readable);
+                    DrawdownLines.Level.NORMAL, Map.of(), readable);
         }
     }
 
@@ -100,14 +92,11 @@ public final class Board {
         public final Double ownShare;
         /** 長期要不要調整；算不出來是 null。 */
         public final LongTerm.Advice longAdvice;
-        /** 這個幣的長期照規則賣過。 */
-        private final boolean soldByRule;
         /** 這個幣的避險空單和現貨合計；沒有避險是 null。 */
         public final Exposure hedge;
 
         Row(CoinData coin, CoinData.Block block, CoinCheck.Result check, Plan mid, Plan shortTerm,
-            List<StopAdvice> stops, Double longShare, Double ownShare, LongTerm.Advice longAdvice, Exposure hedge, boolean soldByRule) {
-            this.soldByRule = soldByRule;
+            List<StopAdvice> stops, Double longShare, Double ownShare, LongTerm.Advice longAdvice, Exposure hedge) {
             this.hedge = hedge;
             this.coin = coin;
             this.block = block;
@@ -128,9 +117,10 @@ public final class Board {
             return !stops.isEmpty();
         }
 
-        /** 完全不照長期規則：手上全部都是自己長抱，也沒有照規則賣過。規則不提醒買，也不提醒賣。 */
+        /** 完全不照長期規則：手上全部都是自己長抱，也沒有一筆說「可以買時提醒」。規則不提醒買，也不提醒賣。 */
         public boolean offRule() {
-            return onlyOwn() && !soldByRule;
+            for (StopAdvice s : stops) if (s.holding.keep == Keep.OWN_BUY) return false;
+            return onlyOwn();
         }
 
         /** 手上的長期現貨全部都是自己長抱（至少一筆）：沒有東西可以叫他賣。 */
@@ -143,12 +133,12 @@ public final class Board {
             return anyOwn() && anyRule();
         }
 
-        /** 照規則的那部分賣掉之後，剩下的現貨夠不夠抵避險空單、夠不夠押；不夠才要先平避險。 */
-        public boolean hedgeFirst() {
-            if (hedge == null) return false;
+        /** 照規則的那部分賣掉之前，要先平掉幾顆避險；不用是 0。全部平才說全部，不然會拆掉自己長抱那部分的保護。 */
+        public BigDecimal closeFirst() {
+            if (hedge == null) return BigDecimal.ZERO;
             BigDecimal left = BigDecimal.ZERO;
             for (StopAdvice s : stops) if (s.holding.own) left = left.add(BigDecimal.valueOf(s.holding.qty));
-            return hedge.hedged.max(hedge.pledged).compareTo(left.multiply(new BigDecimal("1.005"))) > 0;
+            return hedge.closeFirst(left);
         }
 
         private boolean anyOwn() {
@@ -327,10 +317,12 @@ public final class Board {
             CoinData.Block block = c.block(snap.now);
             List<StopAdvice> stops = new ArrayList<>();
             double longValue = 0, ownValue = 0;
+            boolean askBuy = false;
             for (Holding h : book.holdings) {
                 if (!h.symbol.equals(c.symbol)) continue;
                 stops.add(StopAdvice.of(h, r, h.strategy == Strategy.MID ? c.daily.value : c.h4.value));
                 if (h.strategy == Strategy.LONG_TERM && c.price.value != null) longValue += h.qty * c.price.value;
+                askBuy |= h.keep == Keep.OWN_BUY;
                 if (h.own && c.price.value != null) ownValue += h.qty * c.price.value;
             }
             Double share = null, own = null;
@@ -340,12 +332,12 @@ public final class Board {
                 own = ownValue / settings.equity();
                 // 占比照全部算，才不會叫抱著很多的人再買
                 advice = LongTerm.advise(share, r.longTerm.target);
-                // 手上全是自己長抱：不叫他賣；照規則賣過的人，低於目標還是要說可以買
-                boolean buy = share < r.longTerm.target && book.soldByRule.contains(c.symbol);
+                // 手上全是自己長抱：不叫他賣；低於目標要不要說可以買，看他選的
+                boolean buy = share < r.longTerm.target && askBuy;
                 if (ownValue > 0 && ownValue == longValue && !buy) advice = LongTerm.Advice.HOLD;
             }
             rows.add(new Row(c, block, r, drafts.get(2 * i).done(), drafts.get(2 * i + 1).done(),
-                    Collections.unmodifiableList(stops), share, own, advice, book.hedged.get(c.symbol), book.soldByRule.contains(c.symbol)));
+                    Collections.unmodifiableList(stops), share, own, advice, book.hedged.get(c.symbol)));
             if (c.daily.value != null) {
                 any = true;
                 oldest = oldest == 0 ? c.daily.fetchedAt : Math.min(oldest, c.daily.fetchedAt);

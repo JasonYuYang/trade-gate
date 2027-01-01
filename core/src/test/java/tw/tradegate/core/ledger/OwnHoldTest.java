@@ -3,6 +3,8 @@ package tw.tradegate.core.ledger;
 import static org.junit.Assert.*;
 import static tw.tradegate.core.ledger.L.*;
 
+import tw.tradegate.core.Keep;
+
 import org.json.JSONObject;
 import org.junit.Test;
 
@@ -18,22 +20,22 @@ public class OwnHoldTest {
     private Trade buy(boolean own) {
         OpenRequest q = longTerm("BTCUSDT");
         q.qty = d("1");
-        q.own = own;
+        q.keep = own ? Keep.OWN : Keep.RULE;
         return ledger.open(q);
     }
 
     @Test
     public void onlyLongTermCanBeMarked() {
         OpenRequest q = mid("SOLUSDT");
-        q.own = true;
+        q.keep = Keep.OWN;
         assertFalse(ledger.open(q).own);
         String id = ledger.trades().get(0).id;
-        rejects(Code.MARKET_NOT_ALLOWED, () -> ledger.describe(id, "", true, false));
+        rejects(Code.MARKET_NOT_ALLOWED, () -> ledger.describe(id, "", Keep.OWN, false));
         Trade t = buy(true);
         assertTrue(t.own && ledger.holdings().get(1).own);
         assertEquals("長期做多・現貨・自己長抱", LedgerWords.kind(t));
         ledger.close(t.id, d("100"), T0 + HOUR, Trade.ExitReason.MANUAL);
-        rejects(Code.ALREADY_CLOSED, () -> ledger.describe(t.id, "賣掉之後不能改", false, false));
+        rejects(Code.ALREADY_CLOSED, () -> ledger.describe(t.id, "賣掉之後不能改", Keep.RULE, false));
         assertEquals("整件事都不算數，備註也沒改", "", ledger.trade(t.id).note);
         assertEquals("只改備註可以", "好", ledger.describe(t.id, "好", null, false).note);
     }
@@ -44,14 +46,14 @@ public class OwnHoldTest {
         OpenRequest q = longTerm("ETHUSDT");
         Trade eth = ledger.open(q);
         ledger.close(sold.id, d("100"), T0 + HOUR, Trade.ExitReason.MANUAL);
-        ledger.describe(a.id, "核心", true, false);
+        ledger.describe(a.id, "核心", Keep.OWN, false);
         assertTrue(ledger.trade(a.id).own);
         assertFalse(ledger.trade(b.id).own);
-        ledger.describe(a.id, "核心", true, true);
+        ledger.describe(a.id, "核心", Keep.OWN, true);
         assertTrue(ledger.trade(b.id).own);
         assertEquals("別筆的備註不動", "", ledger.trade(b.id).note);
         assertFalse("別的幣、賣掉的都不動", ledger.trade(eth.id).own || ledger.trade(sold.id).own);
-        ledger.describe(a.id, "", false, false);
+        ledger.describe(a.id, "", Keep.RULE, false);
         assertFalse(ledger.trade(a.id).own);
         assertTrue(ledger.trade(b.id).own);
     }
@@ -61,7 +63,7 @@ public class OwnHoldTest {
     public void ownSalesStayOutOfTheResultsButAreListed() {
         OpenRequest q = longTerm("BTCUSDT");
         q.qty = d("90");
-        q.own = true;
+        q.keep = Keep.OWN;
         Trade t = ledger.open(q);
         ledger.close(t.id, d("45"), d("20"), T0 + HOUR, Trade.ExitReason.MANUAL);
         ledger.close(t.id, d("20"), T0 + 2 * HOUR, Trade.ExitReason.MANUAL);
@@ -75,7 +77,7 @@ public class OwnHoldTest {
         assertTrue(ledger.exportCsv().contains(",是\r\n"));
 
         L same = new L();
-        q.own = false;
+        q.keep = Keep.RULE;
         t = same.ledger.open(q);
         same.ledger.close(t.id, d("20"), T0 + HOUR, Trade.ExitReason.MANUAL);
         assertEquals(DrawdownLines.Level.STOP, same.ledger.stats(Strategy.LONG_TERM, MAJORS, 0.005).level);
@@ -86,14 +88,14 @@ public class OwnHoldTest {
     public void fileKeepsTheMarkAndBlocksOldApps() throws Exception {
         Trade t = buy(false);
         assertEquals(1, new JSONObject(ledger.exportJson(null)).getInt("version"));
-        assertFalse(ledger.exportJson(null).contains("own"));
-        ledger.describe(t.id, "", true, false);
+        assertFalse(ledger.exportJson(null).contains("keep"));
+        ledger.describe(t.id, "", Keep.OWN, false);
         String file = ledger.exportJson(null);
         assertEquals(2, new JSONObject(file).getInt("version"));
         L other = new L();
         other.ledger.importJson(file);
         assertEquals(ledger.trades(), other.ledger.trades());
-        other.ledger.describe(t.id, "", false, false);
+        other.ledger.describe(t.id, "", Keep.RULE, false);
         assertEquals("標記不一樣是衝突，不是一樣", 1, other.ledger.importJson(file).conflicts.size());
         assertFalse("保留手機上的", other.ledger.trade(t.id).own);
     }
@@ -101,7 +103,7 @@ public class OwnHoldTest {
     @Test
     public void markOnAnythingButLongTermIsABadFile() {
         ledger.open(mid("SOLUSDT"));
-        String file = ledger.exportJson(null).replace("\"note\":\"\"", "\"note\":\"\",\"own\":true");
+        String file = ledger.exportJson(null).replace("\"note\":\"\"", "\"note\":\"\",\"keep\":\"OWN\"");
         rejects(Code.BAD_FILE, () -> new L().ledger.importJson(file));
     }
 
@@ -111,9 +113,9 @@ public class OwnHoldTest {
         for (boolean mixed : new boolean[] {false, true}) {
             L x = new L();
             OpenRequest q = longTerm("BTCUSDT");
-            q.own = true;
+            q.keep = Keep.OWN;
             x.ledger.open(q);
-            q.own = false;
+            q.keep = Keep.RULE;
             if (mixed) x.ledger.open(q);
             Hedge h = x.ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.COIN, "100", "5", "5"));
             x.ledger.closeHedge(h.id, null, d("80"), T0 + 2 * HOUR, false);
@@ -123,15 +125,22 @@ public class OwnHoldTest {
         }
     }
 
-    /** 只有照規則調整的才算「照規則賣過」；自己決定賣的、標自己長抱的、還沒賣的都不算。 */
+    /** 三種都存得住；賺到的幣跟著手上的，其中一筆要提醒買就要提醒。 */
     @Test
-    public void onlyRuleSalesCount() {
-        Trade own = buy(true), manual = buy(false), rule = buy(false);
-        ledger.close(own.id, d("100"), T0 + HOUR, Trade.ExitReason.REBALANCE);
-        ledger.close(manual.id, d("100"), T0 + HOUR, Trade.ExitReason.MANUAL);
-        assertEquals(java.util.Set.of(), ledger.soldByRule());
-        ledger.close(rule.id, d("0.5"), d("100"), T0 + HOUR, Trade.ExitReason.REBALANCE);
-        assertEquals(java.util.Set.of("BTCUSDT"), ledger.soldByRule());
+    public void buyReminderIsKeptAndFollowed() {
+        Trade a = buy(true), b = buy(true);
+        ledger.describe(a.id, "", Keep.OWN_BUY, false);
+        assertEquals(Keep.OWN, ledger.trade(b.id).keep);
+        L other = new L();
+        other.ledger.importJson(ledger.exportJson(null));
+        assertEquals(ledger.trades(), other.ledger.trades());
+        assertEquals(Keep.OWN_BUY, other.ledger.holdings().get(0).keep);
+        other.ledger.describe(a.id, "", Keep.OWN, false);
+        assertEquals("標記不一樣是衝突", 1, other.ledger.importJson(ledger.exportJson(null)).conflicts.size());
+        Hedge h = ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.COIN, "100", "5", "1"));
+        ledger.closeHedge(h.id, null, d("80"), T0 + 2 * HOUR, false);
+        assertEquals(Keep.OWN_BUY, ledger.trades().get(2).keep);
+        rejects(Code.BAD_FILE, () -> new L().ledger.importJson(ledger.exportJson(null).replace("OWN_BUY", "HUH")));
     }
 
     // ---- 匯入後同一種避險有兩筆 ----

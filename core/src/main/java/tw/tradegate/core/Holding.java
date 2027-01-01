@@ -19,19 +19,21 @@ public final class Holding {
     public final double cashUsed;
     /** 進場時間、目前這個止損設定的時間（UTC 毫秒）。 */
     public final long openedAt, stopSetAt;
-    /** 長期現貨裡，使用者說要自己長抱、不照規則賣的。 */
+    /** 長期現貨怎麼抱；own 是自己長抱、不照規則賣的。 */
+    public final Keep keep;
     public final boolean own;
 
     public Holding(String id, String symbol, Strategy strategy, Market market, Direction direction,
                    double entry, double qty, double stop, double risk, double cashUsed, long openedAt,
                    long stopSetAt) {
-        this(id, symbol, strategy, market, direction, entry, qty, stop, risk, cashUsed, openedAt, stopSetAt, false);
+        this(id, symbol, strategy, market, direction, entry, qty, stop, risk, cashUsed, openedAt, stopSetAt, Keep.RULE);
     }
 
     public Holding(String id, String symbol, Strategy strategy, Market market, Direction direction,
                    double entry, double qty, double stop, double risk, double cashUsed, long openedAt,
-                   long stopSetAt, boolean own) {
-        this.own = own;
+                   long stopSetAt, Keep keep) {
+        this.keep = keep;
+        this.own = keep.own();
         this.id = id;
         this.symbol = symbol;
         this.strategy = strategy;

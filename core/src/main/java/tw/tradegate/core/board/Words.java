@@ -320,8 +320,7 @@ public final class Words {
     public static String longTermToday(Board b) {
         List<String> sell = new ArrayList<>(), buy = new ArrayList<>();
         for (Board.Row r : b.rows) {
-            if (r.longAdvice == LongTerm.Advice.SELL_ALL) sell.add(base(r.symbol()) + (r.hedgeFirst() ? r.mixed() ? "（先平避險空單；自己長抱的除外）" : "（先平避險空單）"
-                    : r.mixed() ? "（自己長抱的除外）" : ""));
+            if (r.longAdvice == LongTerm.Advice.SELL_ALL) sell.add(base(r.symbol()) + aside(r));
             else if (r.longAdvice == LongTerm.Advice.ADJUST && r.longShare < r.check.longTerm.target
                     && r.block == CoinData.Block.NONE && b.longLevel != DrawdownLines.Level.STOP) buy.add(base(r.symbol()));
         }
@@ -329,6 +328,19 @@ public final class Words {
         return "長期（現貨）：" + (sell.isEmpty() ? "" : String.join("、", sell) + " 要賣出")
                 + (sell.isEmpty() || buy.isEmpty() ? "" : "；")
                 + (buy.isEmpty() ? "" : String.join("、", buy) + " 低於目標，可以買");
+    }
+
+    private static String aside(Board.Row r) {
+        String first = closeFirst(r);
+        if (first.isEmpty()) return r.mixed() ? "（自己長抱的除外）" : "";
+        return "（" + first + (r.mixed() ? "；自己長抱的除外" : "") + "）";
+    }
+
+    /** 照規則賣之前要先平多少避險；不用是空的。只要平一部分時一定要說幾顆。 */
+    public static String closeFirst(Board.Row r) {
+        BigDecimal n = r.closeFirst();
+        if (n.signum() == 0) return "";
+        return n.compareTo(r.hedge.hedged) >= 0 ? "先平避險空單" : "先平掉 " + coins(n) + " 顆避險空單";
     }
 
     /** 避險空單要處理的事，每個幣一句；沒有是空的。 */
