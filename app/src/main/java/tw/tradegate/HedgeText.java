@@ -181,6 +181,6 @@ final class HedgeText {
         // 只說一個動作：押的幣要拿回來、空單要有現貨抵，是同一次平倉，分兩句會平兩次
         Exposure.Close c = e.closeFirst(e.spot.subtract(part));
         if (c == null) return "";
-        return "要" + Words.closeFirst(c) + "，再賣現貨" + (c.all ? "，不然空單沒有現貨可以抵。" : "；剩下的避險就還有現貨可以抵。");
+        return "賣這 " + Words.coins(part) + " 顆之前，要" + Words.closeFirst(c) + (c.all ? "，不然空單沒有現貨可以抵。" : "；剩下的避險就還有現貨可以抵。");
     }
 }

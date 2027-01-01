@@ -393,7 +393,8 @@ public class TradeActivity extends BaseActivity {
         sizeHint.setText(amount + (r == null ? "填好價格、止損、總資金和風險，才能算數量。"
                 : r.tooSmall ? "照這些數字算：資金不足，跳過。至少要 " + Words.usdt(r.requiredCapital) + " USDT。"
                 : "照這些數字算：" + Amounts.plain(r.qty) + "，碰到止損約虧 " + Words.usdt(r.lossAtStop) + " USDT。"));
-        riskHint.setText(form.gateAt(when(form.at)) == Gate.Decision.HALF ? "今天減半，實際用這個數字的一半。" : "中期最多 2%，短期最多 1%。");
+        // 從長期切過來時，畫面還沒重畫，沒有這一格
+        if (riskHint != null) riskHint.setText(form.gateAt(when(form.at)) == Gate.Decision.HALF ? "今天減半，實際用這個數字的一半。" : "中期最多 2%，短期最多 1%。");
     }
 
     private void showExisting() {

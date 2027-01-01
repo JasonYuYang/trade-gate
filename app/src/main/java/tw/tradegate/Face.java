@@ -191,7 +191,7 @@ final class Face {
 
     static String stopWords(StopAdvice s, Board.Row r, boolean label) {
         String text = !sell(s, r) ? Words.stop(s) : Words.closeFirst(r).isEmpty() ? "長期目標 0%，" + (r.mixed() ? "照規則的要賣出" : "要賣出")
-                : "長期目標 0%；" + (r.mixed() ? "照規則的" : "") + "想賣，要" + Words.closeFirst(r);
+                : "長期目標 0%；" + (r.mixed() ? "照規則的" : "") + (r.manyRule() ? "想全部賣，要" : "想賣，要") + Words.closeFirst(r);
         return label ? Words.strategy(s.holding.strategy) + "：" + text : text;
     }
 
@@ -257,7 +257,10 @@ final class Face {
             case MAYBE_HIT: out.add(one("碰過止損，請確認", Tone.WARN, true, VERDICT)); break;
             case MOVE: out.add(one("止損移到 " + Words.price(s.to), Tone.WARN, true, VERDICT)); break;
             case NO_DATA: out.add(one("止損算不出來", Tone.WARN, true, VERDICT)); break;
-            default: out.add(stop(s, r, false));
+            default:
+                // 整句太長，最小的小工具會被切掉一半，只剩前面的數字
+                if (sell(s, r) && !Words.closeFirst(r).isEmpty()) out.add(one("要賣出，先平避險，點開看", Tone.WARN, true, VERDICT));
+                else out.add(stop(s, r, false));
         }
         if (rest && r.stops.size() > 1) out.add(one("另 " + (r.stops.size() - 1) + " 筆", Tone.SUB, false, REASON));
         return out;

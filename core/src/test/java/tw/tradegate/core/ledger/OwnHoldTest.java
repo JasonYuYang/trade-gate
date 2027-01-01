@@ -164,7 +164,8 @@ public class OwnHoldTest {
     @Test
     public void followingTheNumbersReallyWorks() {
         String[][] all = { // USDT 幾顆、幣本位幾張、押幾顆、賣掉後剩幾顆
-                {"120", null, null, "100"}, {null, "90", "90", "40"}, {null, "90", "100", "70"}, {"30", "60", "70", "50"}, {"50", "20", "80", "60"}};
+                {"120", null, null, "100"}, {null, "90", "90", "40"}, {null, "90", "100", "70"}, {"30", "60", "70", "50"}, {"50", "20", "80", "60"},
+                {null, "90", "50", "60"}, {"30", "90", "50", "40"}};
         for (String[] x : all) {
             L l = new L();
             OpenRequest q = longTerm("BTCUSDT");
@@ -182,6 +183,24 @@ public class OwnHoldTest {
             assertTrue("不夠：" + most, most <= left * 1.005);
             assertTrue("平過頭：" + most, most > left - 2);
         }
+    }
+
+    /** 幣本位避險賠錢：先扣照規則的，自己長抱的不會越平越少，照第一次說的平一次就夠。 */
+    @Test
+    public void coinLossComesOutOfTheRuleLotsFirst() {
+        OpenRequest q = longTerm("BTCUSDT");
+        q.qty = d("100");
+        q.keep = Keep.OWN;
+        Trade core = ledger.open(q);
+        q.keep = Keep.RULE;
+        q.openedAt = core.openedAt + 1;
+        Trade rule = ledger.open(q);
+        Hedge h = ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.COIN, "80", "160", "200"));
+        Exposure.Close c = ledger.exposure("BTCUSDT").closeFirst(d("100"));
+        ledger.closeHedge(h.id, c.contracts, d("100"), T0 + 2 * HOUR, false);
+        assertEquals(d("100"), ledger.trade(core.id).qty);
+        assertTrue(ledger.trade(rule.id).qty.compareTo(d("100")) < 0);
+        assertNull("不用再平一次", ledger.exposure("BTCUSDT").closeFirst(d("100")));
     }
 
     // ---- 匯入後同一種避險有兩筆 ----

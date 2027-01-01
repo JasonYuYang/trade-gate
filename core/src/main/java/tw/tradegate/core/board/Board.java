@@ -141,6 +141,13 @@ public final class Board {
             return hedge.closeFirst(left);
         }
 
+        /** 照規則的有兩筆以上：要先平多少是全部賣掉才需要的量，只賣一筆會少一點。 */
+        public boolean manyRule() {
+            int n = 0;
+            for (StopAdvice s : stops) if (s.holding.strategy == Strategy.LONG_TERM && !s.holding.own) n++;
+            return n > 1;
+        }
+
         private boolean anyOwn() {
             for (StopAdvice s : stops) if (s.holding.own) return true;
             return false;

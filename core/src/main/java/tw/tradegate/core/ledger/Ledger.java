@@ -635,7 +635,8 @@ public final class Ledger {
         for (Trade t : b.trades) {
             if (t.isOpen() && t.symbol.equals(h.symbol) && t.strategy == Strategy.LONG_TERM && t.openedAt <= h.closedAt) lots.add(t);
         }
-        lots.sort(java.util.Comparator.comparingLong(t -> t.openedAt)); // 補記的會排在後面，不能照記錄的順序
+        // 先扣照規則的：那些本來就要賣，先扣自己長抱的會越平越少，又要再多平避險
+        lots.sort(java.util.Comparator.comparing((Trade t) -> t.own).thenComparingLong(t -> t.openedAt)); // 補記的會排在後面，不能照記錄的順序
         for (Trade t : lots) {
             if (owed.signum() == 0) break;
             BigDecimal pay = owed.min(t.qty);

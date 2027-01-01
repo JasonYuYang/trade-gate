@@ -316,14 +316,40 @@ public class LedgerPagesTest {
         shots("main-half-hedged", MainActivity.class, null, "BTC（先平掉 20 顆 USDT 本位避險；自己長抱的除外） 要賣出", null);
         shots("ledger-half-hedged", LedgerActivity.class, null, "照規則的想賣，要先平掉 20 顆 USDT 本位避險", null);
         shots("trade-close-rule", TradeActivity.class, TradeActivity.on(context(), TradeActivity.CLOSE, rule.id), "照規則的想賣，要先平掉 20 顆 USDT 本位避險", null);
-        assertTrue(HedgeText.selling(app.ledger().exposures().get("BTCUSDT"), rule.qty).contains("要先平掉 20 顆 USDT 本位避險，再賣現貨"));
+        assertTrue(HedgeText.selling(app.ledger().exposures().get("BTCUSDT"), rule.qty).contains("賣這 100 顆之前，要先平掉 20 顆 USDT 本位避險"));
         assertEquals("沒有多出來的，就什麼都不說", "", HedgeText.selling(app.ledger().exposures().get("BTCUSDT"), new BigDecimal("50")));
+        Trade second = app.ledger().open(q);
+        shots("trade-close-two", TradeActivity.class, TradeActivity.on(context(), TradeActivity.CLOSE, rule.id), "照規則的想全部賣，要先平掉 20 顆", null);
+        app.ledger().close(second.id, new BigDecimal("100"), NOW, Trade.ExitReason.MANUAL);
         app.ledger().close(rule.id, new BigDecimal("100"), NOW, Trade.ExitReason.REBALANCE);
         Board.Row r = app.board().rows.get(0);
         assertEquals(Keep.RULE, TradeForm.from(r, Strategy.LONG_TERM, app.settings).keep());
         assertEquals("自己長抱", JudgeText.longVerdict(r));
         assertTrue(JudgeText.longReasons(r, 30_000.0).toString().contains("低於目標時會說可以買"));
         shots("hold-edit-buy", TradeActivity.class, TradeActivity.on(context(), TradeActivity.NOTE, core.id).putExtra(TradeActivity.KEEPING, true), "自己長抱，可以買時提醒", null);
+    }
+
+    /** 點開選單，選第 i 個。 */
+    private static void choose(Activity a, String label, int i) {
+        ArrayList<View> found = new ArrayList<>();
+        a.getWindow().getDecorView().findViewsWithText(found, label + "：", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        found.get(0).performClick();
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        ((android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog()).getListView().performItemClick(null, i, i);
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+    }
+
+    /** 選了長期再改回中期、短期：以前會當掉。打過的字要還在。 */
+    @Test
+    public void leavingLongTermKeepsTheForm() {
+        try (ActivityController<TradeActivity> c = Robolectric.buildActivity(TradeActivity.class,
+                TradeActivity.newTrade(context(), "BTCUSDT", Strategy.LONG_TERM)).setup()) {
+            waitFor(c.get(), "這筆怎麼抱");
+            field(c.get(), "數量").setText("7");
+            choose(c.get(), "策略", 1);
+            assertNotNull(find(c.get(), "單筆風險"));
+            assertEquals("7", field(c.get(), "數量").getText().toString());
+        }
     }
 
     /** 新買的一律預設照規則；選了就照選的，旋轉也不會不見。 */
@@ -418,7 +444,7 @@ public class LedgerPagesTest {
         shots("hedge-sell-spot", TradeActivity.class, TradeActivity.on(context(), TradeActivity.CLOSE, t.id), "出場價", a -> {
             field(a, "出場價（USDT）").setText("100");
             tap(a, "看結果");
-            waitFor(a, "要先平避險空單，再賣現貨，不然空單沒有現貨可以抵");
+            waitFor(a, "之前，要先平避險空單，不然空單沒有現貨可以抵");
         });
         app.ledger().close(t.id, new BigDecimal("100"), NOW, Trade.ExitReason.MANUAL);
         shots("ledger-naked", LedgerActivity.class, null, "避險空單比現貨多 120 顆", null);
