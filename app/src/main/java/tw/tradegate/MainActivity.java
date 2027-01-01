@@ -77,9 +77,14 @@ public class MainActivity extends BaseActivity {
         });
     }
 
+    private static boolean oldHedgePrice(Board b) {
+        for (Board.Row r : b.rows) if (r.hedge != null && HedgeText.old(r.coin.price.fetchedAt, b.now)) return true;
+        return false;
+    }
+
     private void show(Board b, Busy.State busy) {
-        // 資料不是今天的，打開 App 就順便更新一次
-        if (!asked && busy == Busy.State.IDLE && b.freshness != Board.Freshness.FRESH && !b.rows.isEmpty()) {
+        // 資料不是今天的，打開 App 就順便更新一次；有避險空單時，價格超過一小時也更新，不然看不出強平了沒
+        if (!asked && busy == Busy.State.IDLE && (b.freshness != Board.Freshness.FRESH || oldHedgePrice(b)) && !b.rows.isEmpty()) {
             asked = true;
             Updates.now(this, null);
         }

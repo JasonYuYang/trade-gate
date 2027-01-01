@@ -95,6 +95,14 @@ public class HedgeLedgerTest {
         assertEquals(2, new JSONObject(ledger.exportJson(null)).getInt("version"));
     }
 
+    /** 分批賣的，舊 App 匯入會把賣掉的那塊當成新的一筆，同樣的幣算兩次。 */
+    @Test
+    public void partialSaleAsksOldAppsToUpdate() {
+        Trade t = ledger.open(longTerm("BTCUSDT"));
+        ledger.close(t.id, t.qty.divide(d("2")), d("120"), T0 + 5 * HOUR, Trade.ExitReason.REBALANCE);
+        assertEquals(2, new JSONObject(ledger.exportJson(null)).getInt("version"));
+    }
+
     /** 套牢的人：總資金是現在的價值，不能拿當初的買進價去扣。 */
     @Test
     public void longTermSpotUsesTodaysPriceForCash() {
@@ -110,6 +118,23 @@ public class HedgeLedgerTest {
         q.risk = 0.01;
         assertEquals(List.of(Violation.Kind.INSUFFICIENT_FUNDS), kinds(ledger.previewOpen(q)));
         q.prices = Map.of("BTCUSDT", 60_000.0);
+        assertEquals("補記以前的單，不能拿現價算", List.of(Violation.Kind.INSUFFICIENT_FUNDS), kinds(ledger.previewOpen(q)));
+        q.openedAt = l.clock.now - HOUR;
+        assertEquals(List.of(), kinds(ledger.previewOpen(q)));
+    }
+
+    /** 之後漲很多，補記當時夠錢的單不能說成資金不足；違規會永久留著。 */
+    @Test
+    public void backfilledTradeIsNotJudgedByTodaysPrice() {
+        spot("60000", "1");
+        OpenRequest q = shortBtc();
+        q.entry = d("60000");
+        q.stop = d("63000");
+        q.qty = q.computedQty = d("0.1");
+        q.signalClose = d("60000");
+        q.equity = d("70000");
+        q.risk = 0.01;
+        q.prices = Map.of("BTCUSDT", 120_000.0);
         assertEquals(List.of(), kinds(ledger.previewOpen(q)));
     }
 

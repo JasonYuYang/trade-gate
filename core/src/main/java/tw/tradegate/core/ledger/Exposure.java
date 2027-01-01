@@ -200,6 +200,39 @@ public final class Exposure {
         return false;
     }
 
+    /** 收盤之後才知道的：這段時間的高點碰過什麼。照要緊的順序。 */
+    public enum Touched { LIQUIDATION, PLAN, MERGED, NONE }
+
+    /** 給一個時間，回傳那之後最高到過多少；不知道是 null。 */
+    public interface High {
+        BigDecimal since(long at);
+    }
+
+    /**
+     * 價格衝上去又掉回來，交易所已經強平或照計畫平掉，只看現價看不出來。
+     * 每一筆從開倉、加開、或使用者上次確認之後算起。
+     */
+    public Touched touched(High high) {
+        boolean plan = false;
+        for (Hedge.Kind k : Hedge.Kind.values()) {
+            long at = 0;
+            for (Hedge h : of(k)) at = Math.max(at, h.watchedSince());
+            if (at > 0 && reached(high.since(at), liquidation(k))) return Touched.LIQUIDATION;
+        }
+        for (Hedge h : hedges) plan |= reached(high.since(h.watchedSince()), h.closeAbove);
+        if (plan) return Touched.PLAN;
+        BigDecimal both = mergedLiquidation();
+        if (both == null) return Touched.NONE;
+        long at = 0;
+        for (Hedge h : of(Hedge.Kind.USDT)) at = Math.max(at, h.watchedSince());
+        for (Trade t : shorts) at = Math.max(at, t.openedAt);
+        return reached(high.since(at), both) ? Touched.MERGED : Touched.NONE;
+    }
+
+    private static boolean reached(BigDecimal high, BigDecimal line) {
+        return high != null && line != null && high.compareTo(line) >= 0;
+    }
+
     /** 避險空單現在平掉的賺賠，換成 USDT。 */
     public BigDecimal hedgePnl(BigDecimal price) {
         BigDecimal sum = BigDecimal.ZERO;

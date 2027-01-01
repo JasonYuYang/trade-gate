@@ -89,6 +89,7 @@ final class LedgerJson {
                 .put("margin", h.margin.toPlainString()).put("costRate", h.costRate.toPlainString())
                 .put("openedAt", h.openedAt).put("beyondSpot", h.beyondSpot).put("note", h.note);
         if (h.addedAt != null) o.put("addedAt", h.addedAt.longValue());
+        if (h.checkedAt != null) o.put("checkedAt", h.checkedAt.longValue());
         if (h.from != null) o.put("from", h.from);
         if (h.face != null) o.put("face", h.face.toPlainString());
         if (h.closeAbove != null) o.put("closeAbove", h.closeAbove.toPlainString());
@@ -114,6 +115,7 @@ final class LedgerJson {
         if (f.costRate.compareTo(BigDecimal.ONE) >= 0) throw bad("costRate");
         f.openedAt = time(o, "openedAt");
         if (o.has("addedAt")) f.addedAt = time(o, "addedAt");
+        if (o.has("checkedAt")) f.checkedAt = time(o, "checkedAt");
         f.beyondSpot = flag(o, "beyondSpot");
         f.note = text(o, "note");
         if (o.has("face") != (f.kind == Hedge.Kind.COIN)) throw bad("face");

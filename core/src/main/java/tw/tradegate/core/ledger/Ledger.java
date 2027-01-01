@@ -87,6 +87,11 @@ public final class Ledger {
         return account(load(), equity, prices);
     }
 
+    /** 補記一天以前的單：現價不是那時候的價格，拿來算會把當時夠的錢說成不夠，而且違規會永久留著。這時改用買進價。 */
+    public static Map<String, Double> pricesAt(Map<String, Double> prices, long openedAt, long now) {
+        return now - openedAt < RuleConfig.DAY_MS ? prices : Map.of();
+    }
+
     private static Allocator.Account account(Book b, Double equity, Map<String, Double> prices) {
         Allocator.Account a = new Allocator.Account();
         a.equity = equity;
@@ -178,7 +183,7 @@ public final class Ledger {
                     && o.direction == Direction.LONG && t.direction == Direction.LONG;
         }
         if (taken) throw new LedgerException(Code.ALREADY_OPEN, t.symbol);
-        for (Violation.Kind k : breaches(q, t, account(b, null, q.prices))) f.violations.add(new Violation(k, f.openedAt));
+        for (Violation.Kind k : breaches(q, t, account(b, null, pricesAt(q.prices, f.openedAt, clock.now())))) f.violations.add(new Violation(k, f.openedAt));
         if (t.direction == Direction.SHORT && b.exposure(t.symbol).uncovered().signum() > 0) {
             f.violations.add(new Violation(Violation.Kind.HEDGE_UNCOVERED, f.openedAt));
         }
@@ -501,7 +506,11 @@ public final class Ledger {
     public Hedge editHedge(String id, HedgeEdit e) {
         synchronized (LOCK) {
             Book b = load();
-            Hedge h = edit(b, id, e);
+            int i = openHedgeIndex(b, id);
+            Hedge.Fields f = edit(b, id, e).edit();
+            f.checkedAt = clock.now();
+            Hedge h = new Hedge(f);
+            b.hedges.set(i, h);
             save(b);
             return h;
         }
@@ -758,6 +767,8 @@ public final class Ledger {
         }
         for (Hedge h : in.hedges) {
             notAfter(h.openedAt, latest);
+            if (h.addedAt != null) notAfter(h.addedAt, latest);
+            if (h.checkedAt != null) notAfter(h.checkedAt, latest);
             if (h.closedAt != null) notAfter(h.closedAt, latest);
         }
         for (HaltReset r : in.resets) notAfter(r.at, latest);

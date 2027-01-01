@@ -26,7 +26,7 @@ public final class Hedge {
         Kind kind;
         BigDecimal entry, size, face, margin, costRate, closeAbove, funding = BigDecimal.ZERO, exit;
         long openedAt;
-        Long closedAt, addedAt;
+        Long closedAt, addedAt, checkedAt;
         boolean liquidated, beyondSpot;
     }
 
@@ -49,6 +49,8 @@ public final class Hedge {
     public final long openedAt;
     /** 最後一次加開的時間；沒加開過是 null。 */
     final Long addedAt;
+    /** 最後一次存「修改」的時間：那時使用者看過交易所，確認這筆還在；沒有是 null。 */
+    final Long checkedAt;
     /** 還沒平倉時都是 null。 */
     public final BigDecimal exit;
     public final Long closedAt;
@@ -72,6 +74,7 @@ public final class Hedge {
         funding = f.funding;
         openedAt = f.openedAt;
         addedAt = f.addedAt;
+        checkedAt = f.checkedAt;
         exit = f.exit;
         closedAt = f.closedAt;
         liquidated = f.liquidated;
@@ -94,6 +97,7 @@ public final class Hedge {
         f.funding = funding;
         f.openedAt = openedAt;
         f.addedAt = addedAt;
+        f.checkedAt = checkedAt;
         f.exit = exit;
         f.closedAt = closedAt;
         f.liquidated = liquidated;
@@ -109,6 +113,12 @@ public final class Hedge {
     /** 是不是從另一筆分出來的（只平了一部分）。 */
     public boolean from() {
         return from != null;
+    }
+
+    /** 從什麼時候開始，碰過的高點才算數：之前的不是這個倉位的，或使用者已經確認過還在。 */
+    long watchedSince() {
+        long t = Math.max(openedAt, addedAt == null ? 0 : addedAt);
+        return Math.max(t, checkedAt == null ? 0 : checkedAt);
     }
 
     public boolean isOpen() {
@@ -191,6 +201,7 @@ public final class Hedge {
         return kind == Kind.COIN ? BigDecimal.ZERO : margin.add(notional().multiply(costRate).multiply(new BigDecimal("0.5")));
     }
 
+    /** 不比 checkedAt：只差有沒有確認過，還是同一筆。 */
     private List<Object> all() {
         return Arrays.asList(id, symbol, note, kind, entry, size, face, margin, costRate, closeAbove, funding, openedAt,
                 exit, closedAt, liquidated, beyondSpot, from, addedAt);

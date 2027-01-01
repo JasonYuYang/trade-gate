@@ -160,4 +160,13 @@ final class LedgerUi {
         to.addView(b, Ui.gap(c, 4));
         error(to, error);
     }
+
+    /** 存之前的確認：⚠ 開頭的句子用警告色，其他是結果。 */
+    static void asked(LinearLayout to, String text) {
+        boolean first = true;
+        for (String s : text.split("\n")) {
+            to.addView(s.startsWith("⚠") ? Ui.warn(to.getContext(), s) : Ui.body(to.getContext(), s), Ui.gap(to.getContext(), first ? 0 : 4));
+            first = false;
+        }
+    }
 }

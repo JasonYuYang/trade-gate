@@ -456,6 +456,28 @@ public class LedgerPagesTest {
         shots("ledger-hedge-past", LedgerActivity.class, null, "已平倉的避險（1）", null);
     }
 
+    /** 只賣一部分，存到一半旋轉畫面再按一次，不能賣兩次。 */
+    @Test
+    public void partialSaleIsSavedOnceAcrossRotation() {
+        spot();
+        Trade t = app.ledger().trades().get(0);
+        try (ActivityController<TradeActivity> c = Robolectric.buildActivity(TradeActivity.class,
+                TradeActivity.on(context(), TradeActivity.CLOSE, t.id)).setup()) {
+            waitFor(c.get(), "出場價");
+            field(c.get(), "這次賣幾顆（全部是 200）").setText("50");
+            field(c.get(), "出場價（USDT）").setText("80");
+            tap(c.get(), "看結果");
+            waitFor(c.get(), "確定出場");
+            tap(c.get(), "確定出場");
+            c.recreate();
+            waitFor(c.get(), "出場價");
+            tap(c.get(), "看結果");
+            until(c.get()::isFinishing);
+        }
+        assertEquals(t.qty.subtract(new BigDecimal("50")), app.ledger().trade(t.id).qty);
+        assertEquals("賣掉的只有一塊", 1, app.ledger().trades().stream().filter(x -> !x.isOpen()).count());
+    }
+
     @Test
     public void hedgeIsSavedOnceAndCoinsComeBack() {
         spot();
@@ -553,6 +575,8 @@ public class LedgerPagesTest {
         e = new Ledger.HedgeEdit();
         e.note = "只改備註";
         assertNull(editing(h, e, "100"));
+        assertEquals("碰過強平價之後，存一次就不再提醒，所以要先問", HedgeText.STILL_THERE, HedgeText.editing(h, BigDecimal.ZERO,
+                app.ledger().exposure("BTCUSDT"), app.ledger().previewEdit(h.id, e), BigDecimal.ZERO, new BigDecimal("100"), true));
         app.ledger().deleteHedge(h.id);
         HedgeRequest q = new HedgeRequest();
         q.symbol = "BTCUSDT";
@@ -564,9 +588,34 @@ public class LedgerPagesTest {
         assertTrue(HedgeText.outcome(app.ledger().previewHedge(q), q.kind, q.entry, true).toString().contains("全部避險約要 200 張"));
     }
 
+    /** 現價要說是什麼時候讀的；超過一小時就警告。 */
+    @Test
+    public void hedgePriceSaysWhenItWasRead() {
+        java.time.ZoneId utc = java.time.ZoneOffset.UTC;
+        HedgeText.Line p = HedgeText.price(100.5, NOW - 60_000, NOW, utc);
+        assertFalse(p.warn());
+        assertTrue(p.text(), p.text().startsWith("現價 100.5（") && p.text().endsWith(" 讀取）"));
+        p = HedgeText.price(100.5, NOW - 2 * 3_600_000L, NOW, utc);
+        assertTrue(p.warn());
+        assertTrue(p.text(), p.text().contains("現價是舊的"));
+        assertTrue(HedgeText.price(null, 0, NOW, utc).warn());
+    }
+
+    /** 收掉價少打一位，存下去首頁會叫人拆掉保護：要先說。 */
+    @Test
+    public void closePriceBelowTheMarketIsSaidBeforeSaving() {
+        spot();
+        Hedge h = hedge(Hedge.Kind.COIN, "100", "20");
+        Ledger.HedgeEdit e = new Ledger.HedgeEdit();
+        e.closeAbove = new BigDecimal("50");
+        assertTrue(editing(h, e, "100.5").contains("現價已經超過你填的收掉價"));
+        e.closeAbove = new BigDecimal("105");
+        assertNull(editing(h, e, "100.5"));
+    }
+
     private String editing(Hedge h, Ledger.HedgeEdit e, String price) {
         return HedgeText.editing(h, BigDecimal.ZERO, app.ledger().exposure("BTCUSDT"), app.ledger().previewEdit(h.id, e),
-                e.funding == null ? BigDecimal.ZERO : e.funding, new BigDecimal(price));
+                e.funding == null ? BigDecimal.ZERO : e.funding, new BigDecimal(price), false);
     }
 
     /** 平倉方式選錯，存之前要說出來。 */
