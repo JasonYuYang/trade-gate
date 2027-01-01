@@ -34,8 +34,11 @@ public final class ImportReport {
 
     /** 匯入後，避險空單會超過現貨的幣（匯入前沒有的）。 */
     public final List<String> uncovered;
+    /** 匯入後，同一種避險合約會有兩筆的幣（匯入前沒有的）。 */
+    public final List<String> doubled;
 
-    ImportReport(int added, int same, List<Conflict> conflicts, List<String> uncovered, String watchlist) {
+    ImportReport(int added, int same, List<Conflict> conflicts, List<String> uncovered, List<String> doubled, String watchlist) {
+        this.doubled = Collections.unmodifiableList(new ArrayList<>(doubled));
         this.uncovered = Collections.unmodifiableList(new ArrayList<>(uncovered));
         this.added = added;
         this.same = same;

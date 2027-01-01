@@ -22,7 +22,7 @@ import java.util.Set;
  * 只用手機上的 org.json 也有的方法；getString 之類會偷偷轉型，所以自己檢查型別。
  */
 final class LedgerJson {
-    /** 版本 2 多了避險空單，也允許長期現貨和空單並存。用不到就還是寫 1，舊的 App 才讀得懂。 */
+    /** 版本 2 多了避險空單和「自己長抱」，也允許長期現貨和空單並存。用不到就還是寫 1，舊的 App 才讀得懂。 */
     static final int VERSION = 2;
     static final String FORMAT = "trade-gate-ledger";
 
@@ -75,6 +75,7 @@ final class LedgerJson {
         if (!t.stops.isEmpty()) o.put("risk", plain(t.risk)).put("rewardRisk", plain(t.rewardRisk));
         if (t.from != null) o.put("from", t.from);
         if (t.hedge != null) o.put("hedge", t.hedge);
+        if (t.own) o.put("own", true);
         if (!t.isOpen()) {
             o.put("exit", t.exit.toPlainString()).put("closedAt", t.closedAt.longValue())
                     .put("exitReason", t.exitReason.name());
@@ -246,6 +247,8 @@ final class LedgerJson {
         }
         boolean longTerm = f.strategy == Strategy.LONG_TERM;
         if (longTerm != f.stops.isEmpty()) throw bad("stops");
+        if (o.has("own")) f.own = flag(o, "own");
+        if (f.own && !longTerm) throw bad("own");
         if (longTerm && f.market != Market.SPOT) throw bad("long term is spot");
         if (f.market == Market.SPOT && f.direction != Direction.LONG) throw bad("spot is long only");
         if (!longTerm) {

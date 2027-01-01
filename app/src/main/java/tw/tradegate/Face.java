@@ -174,12 +174,14 @@ final class Face {
 
     static List<StopAdvice> urgent(Board.Row r) {
         List<StopAdvice> out = new ArrayList<>(r.stops);
-        out.sort((a, b) -> URGENT.indexOf(a.action) - URGENT.indexOf(b.action));
+        // 同樣是長期，要賣的排在自己長抱的前面，不然只看得到「不用賣」
+        out.sort(java.util.Comparator.comparingInt((StopAdvice s) -> URGENT.indexOf(s.action)).thenComparing(s -> s.holding.own));
         return out;
     }
 
-    private static boolean sell(StopAdvice s, Board.Row r) {
-        return s.action == StopAdvice.Action.NONE && r.longAdvice == LongTerm.Advice.SELL_ALL;
+    /** 照長期規則今天要賣；自己長抱的不算。 */
+    static boolean sell(StopAdvice s, Board.Row r) {
+        return !s.holding.own && s.action == StopAdvice.Action.NONE && r.longAdvice == LongTerm.Advice.SELL_ALL;
     }
 
     /** 今天不用動。 */
@@ -188,7 +190,8 @@ final class Face {
     }
 
     static String stopWords(StopAdvice s, Board.Row r, boolean label) {
-        String text = !sell(s, r) ? Words.stop(s) : r.hedge == null ? "長期目標 0%，要賣出" : "長期目標 0%；想賣，要先平避險空單";
+        String text = !sell(s, r) ? Words.stop(s) : r.hedge == null ? "長期目標 0%，" + (r.mixed() ? "照規則的要賣出" : "要賣出")
+                : "長期目標 0%；" + (r.mixed() ? "照規則的" : "") + "想賣，要先平避險空單";
         return label ? Words.strategy(s.holding.strategy) + "：" + text : text;
     }
 

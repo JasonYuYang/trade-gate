@@ -265,9 +265,9 @@ public class TransferTest {
         // -48 − 0.624 − 0.5616 = -49.1856；預計虧 49.248
         assertEquals(id + ",SOLUSDT,MID,SPOT,LONG,2026-12-31 08:00:00,2026-12-31 16:00:00,100,4.8,480,10000,0.5,1,90,90,0,"
                 + "2027-01-01 01:00:00,2027-01-01 09:00:00,90,STOP_HIT,-49.1856,-0.9987,REWARD_RISK_LOW,"
-                + "\"'=HYPERLINK(\"\"x\"\"),\n第二行\"", parts[1]);
+                + "\"'=HYPERLINK(\"\"x\"\"),\n第二行\",", parts[1]);
         int columns = parts[0].split(",", -1).length;
-        assertEquals(24, columns);
+        assertEquals(25, columns);
         assertEquals(columns, parts[2].split(",", -1).length);
         assertFalse(parts[2].contains("NaN") || parts[2].contains("null"));
     }

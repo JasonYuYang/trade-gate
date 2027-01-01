@@ -343,7 +343,7 @@ public class HedgeActivity extends BaseActivity {
         boolean noMargin = q.margin == null && !(joins() && form.get(MARGIN).trim().isEmpty());
         q.closeAbove = parse(ABOVE);
         App app = App.get(this);
-        q.openedAt = app.clock.now();
+        q.openedAt = form.containsKey(AT) ? at(form) : app.clock.now();
         LinearLayout to = result;
         if (q.entry == null || q.size == null || noMargin) {
             to.removeAllViews();

@@ -160,6 +160,7 @@ public final class Ledger {
         boolean longTerm = f.strategy == Strategy.LONG_TERM;
         if (longTerm) {
             if (q.stop != null) throw new LedgerException(Code.STOP_NOT_APPLICABLE, "long term has no stop");
+            f.own = q.own;
         } else {
             BigDecimal stop = Decimals.positive(q.stop, "stop");
             if (wrongSide(f.direction, f.entry, stop)) throw new LedgerException(Code.STOP_WRONG_SIDE, "stop");
@@ -411,8 +412,9 @@ public final class Ledger {
         if (at >= 0) f = join(b.hedges.get(at), new Hedge(f));
         // 只在新開時檢查：維持保證金率是估算值，以後改了，舊的單也要讀得回來
         BigDecimal liq = new Hedge(f).liquidation();
-        // 補記比較早的開倉時不檢查：現在這個倉位的強平價，和當時那個價格沒有關係
-        boolean earlier = at >= 0 && f.openedAt == q.openedAt && q.openedAt < b.hedges.get(at).openedAt;
+        // 補記比最後一次加開更早的開倉時不檢查：現在這個倉位的強平價，和當時那個價格沒有關係
+        Hedge before = at < 0 ? null : b.hedges.get(at);
+        boolean earlier = before != null && q.openedAt < (before.addedAt == null ? before.openedAt : before.addedAt);
         if (!earlier && liq != null && liq.compareTo(q.entry) <= 0) throw new LedgerException(Code.HEDGE_MARGIN, "margin");
         if (at >= 0) b.hedges.remove(at);
         else at = b.hedges.size();
@@ -622,6 +624,8 @@ public final class Ledger {
             for (Trade t : b.trades) if (t.symbol.equals(h.symbol) && t.strategy == Strategy.LONG_TERM) f.equity = t.equity;
             f.openedAt = h.closedAt;
             f.note = "幣本位避險賺到的幣";
+            // 手上的都是自己長抱，賺到的幣也一樣；不然會突然叫人賣掉這一點點
+            f.own = b.allOwn(h.symbol);
             b.trades.add(new Trade(f));
             return BigDecimal.ZERO;
         }
@@ -655,12 +659,35 @@ public final class Ledger {
     }
 
     public Trade setNote(String id, String note) {
+        return describe(id, note, null, false);
+    }
+
+    /**
+     * 改備註；長期現貨還沒賣掉時，可以改成自己長抱或照規則。
+     *
+     * @param own null 是不改
+     * @param all 這個幣還沒賣掉的長期現貨全部一起改
+     */
+    public Trade describe(String id, String note, Boolean own, boolean all) {
         synchronized (LOCK) {
             Book b = load();
             int i = index(b, id);
             Trade.Fields f = b.trades.get(i).edit();
             f.note = note == null ? "" : note;
-            return replace(b, i, f);
+            b.trades.set(i, new Trade(f));
+            if (own != null) {
+                openIndex(b, id);
+                if (f.strategy != Strategy.LONG_TERM) throw new LedgerException(Code.MARKET_NOT_ALLOWED, "own");
+                for (int j = 0; j < b.trades.size(); j++) {
+                    Trade t = b.trades.get(j);
+                    if (j != i && !(all && t.isOpen() && t.strategy == Strategy.LONG_TERM && t.symbol.equals(f.symbol))) continue;
+                    Trade.Fields g = t.edit();
+                    g.own = own;
+                    b.trades.set(j, new Trade(g));
+                }
+            }
+            save(b);
+            return b.trades.get(i);
         }
     }
 
@@ -775,9 +802,10 @@ public final class Ledger {
 
     private static ImportReport merge(Book b, Book in) {
         int added = 0, same = 0;
-        List<String> uncovered = new ArrayList<>();
+        List<String> uncovered = new ArrayList<>(), doubled = new ArrayList<>();
         for (Hedge h : in.hedges) {
             if (!uncovered.contains(h.symbol) && b.exposure(h.symbol).uncovered().signum() == 0) uncovered.add(h.symbol);
+            if (!doubled.contains(h.symbol) && b.exposure(h.symbol).doubled() == null) doubled.add(h.symbol);
         }
         List<ImportReport.Conflict> conflicts = new ArrayList<>();
         Set<String> clashing = clashing(b, in);
@@ -814,6 +842,7 @@ public final class Ledger {
             }
         }
         uncovered.removeIf(s -> b.exposure(s).uncovered().signum() == 0);
+        doubled.removeIf(s -> b.exposure(s).doubled() == null);
         for (HaltReset r : in.resets) {
             // 檔案裡的確認只能涵蓋真的從檔案來的單，不能讓手機上另一個版本的虧損跟著不算
             List<String> ids = new ArrayList<>(r.tradeIds);
@@ -824,7 +853,7 @@ public final class Ledger {
             }
             if (!known) b.resets.add(new HaltReset(r.strategy, r.at, r.drawdown, r.lossStreak, ids));
         }
-        return new ImportReport(added, same, conflicts, uncovered, in.watchlist);
+        return new ImportReport(added, same, conflicts, uncovered, doubled, in.watchlist);
     }
 
     // ── 儲存 ──

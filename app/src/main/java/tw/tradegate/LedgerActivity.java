@@ -105,7 +105,8 @@ public class LedgerActivity extends BaseActivity {
                     p.advice.put(a.holding.id, a);
                     if (a.action == StopAdvice.Action.NONE) {
                         p.words.put(a.holding.id, Face.stopWords(a, r, false));
-                        if (Face.calm(a, r)) p.sell.put(a.holding.id, Words.longTermSell(r.check.longTerm));
+                        if (Face.sell(a, r)) p.sell.put(a.holding.id, "想自己長抱、不照規則賣，按「修改」可以改。");
+                        else if (!a.holding.own) p.sell.put(a.holding.id, Words.longTermSell(r.check.longTerm));
                     }
                     p.due.put(a.holding.id, StopDuty.dueAt(r, a));
                 }
@@ -229,7 +230,7 @@ public class LedgerActivity extends BaseActivity {
         extras(c, t, p);
         // 今天要做的那一件用藍底
         boolean leave = a != null && (a.action == StopAdvice.Action.EXIT_NOW || a.action == StopAdvice.Action.MAYBE_HIT);
-        View exit = act("出場", t, TradeActivity.CLOSE, leave), note = act("備註", t, TradeActivity.NOTE, false);
+        View exit = act("出場", t, TradeActivity.CLOSE, leave), note = act(t.strategy == Strategy.LONG_TERM ? "修改" : "備註", t, TradeActivity.NOTE, false);
         View hedge = Ui.button(this, "避險", false, () -> startActivity(HedgeActivity.open(this, t.symbol)));
         hedge.setContentDescription(Words.base(t.symbol) + " 避險");
         c.addView(t.currentStop() == null ? LedgerUi.buttons(this, exit, hedge, note)
@@ -244,7 +245,8 @@ public class LedgerActivity extends BaseActivity {
         Board.Row row = p.rows.get(e.symbol);
         Double price = row == null ? null : row.coin.price.value;
         c.addView(Ui.heading(this, Words.base(e.symbol) + "　" + (e.hedges.isEmpty() ? "避險已全部平倉" : HedgeText.net(e))));
-        if (row != null && row.hedgeTrouble() || e.uncovered().signum() > 0) c.addView(Ui.warn(this, "⚠ " + Words.hedge(e, price)), Ui.gap(this, 4));
+        if (row != null && row.hedgeTrouble() || e.doubled() != null || e.uncovered().signum() > 0) c.addView(Ui.warn(this, "⚠ " + Words.hedge(e, price)), Ui.gap(this, 4));
+        if (e.doubled() != null) c.addView(Ui.note(this, HedgeText.DOUBLED), Ui.gap(this, 2));
         c.addView(Ui.pair(this, "長期現貨", Words.coins(e.spot) + " 顆"), Ui.gap(this, 6));
         if (e.midSpot.signum() > 0) c.addView(Ui.pair(this, "中期現貨", Words.coins(e.midSpot) + " 顆"));
         if (!e.hedges.isEmpty()) c.addView(Ui.pair(this, "避險空單", Words.coins(e.hedged) + " 顆"));
@@ -319,7 +321,8 @@ public class LedgerActivity extends BaseActivity {
     }
 
     private View act(String name, Trade t, String mode, boolean primary) {
-        View b = Ui.button(this, name, primary, () -> startActivity(TradeActivity.on(this, mode, t.id)));
+        View b = Ui.button(this, name, primary, () -> startActivity(TradeActivity.on(this, mode, t.id)
+                .putExtra(TradeActivity.KEEPING, t.isOpen() && t.strategy == Strategy.LONG_TERM)));
         b.setContentDescription(Words.base(t.symbol) + " " + name);
         return b;
     }
@@ -344,6 +347,7 @@ public class LedgerActivity extends BaseActivity {
         if (s.count == 0) {
             c.addView(Ui.heading(this, name));
             c.addView(Ui.note(this, s.open == 0 ? "還沒有單。" : "未結束 " + s.open + " 筆，還沒有出場的，算不出成績。"), Ui.gap(this, 4));
+            own(c, s);
             if (s.violations > 0) c.addView(Ui.pair(this, "違規", violations(s)));
             c.addView(Ui.note(this, LedgerWords.thresholds(s.strategy, s.strict)), Ui.gap(this, 4));
             return c;
@@ -363,8 +367,16 @@ public class LedgerActivity extends BaseActivity {
         c.addView(Ui.pair(this, "最大回撤", Words.percent(s.maxDrawdown)));
         c.addView(Ui.pair(this, "目前連虧", s.lossStreak + " 筆（最多 " + s.maxLossStreak + "）"));
         c.addView(Ui.pair(this, "違規", violations(s)));
+        own(c, s);
         c.addView(Ui.note(this, "停手線：" + LedgerWords.thresholds(s.strategy, s.strict)), Ui.gap(this, 4));
         return c;
+    }
+
+    /** 沒照規則的不混進成績，但賺賠一定要看得到。 */
+    private void own(LinearLayout c, Stats s) {
+        if (s.ownCount == 0) return;
+        c.addView(Ui.pair(this, "另有自己長抱的 " + s.ownCount + " 筆", LedgerWords.money(s.ownPnl), LedgerUi.tone(s.ownPnl.signum())));
+        c.addView(Ui.note(this, "不照規則買賣，所以不算進上面的成績和停手線。"), Ui.gap(this, 2));
     }
 
     private static String violations(Stats s) {

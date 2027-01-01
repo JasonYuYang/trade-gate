@@ -1,0 +1,146 @@
+package tw.tradegate.core.ledger;
+
+import static org.junit.Assert.*;
+import static tw.tradegate.core.ledger.L.*;
+
+import org.json.JSONObject;
+import org.junit.Test;
+
+import tw.tradegate.core.ledger.LedgerException.Code;
+import tw.tradegate.rules.DrawdownLines;
+import tw.tradegate.rules.Strategy;
+
+/** 長期現貨標成「自己長抱，不照規則賣」（docs/hold.md）。 */
+public class OwnHoldTest {
+    private final L l = new L();
+    private final Ledger ledger = l.ledger;
+
+    private Trade buy(boolean own) {
+        OpenRequest q = longTerm("BTCUSDT");
+        q.qty = d("1");
+        q.own = own;
+        return ledger.open(q);
+    }
+
+    @Test
+    public void onlyLongTermCanBeMarked() {
+        OpenRequest q = mid("SOLUSDT");
+        q.own = true;
+        assertFalse(ledger.open(q).own);
+        String id = ledger.trades().get(0).id;
+        rejects(Code.MARKET_NOT_ALLOWED, () -> ledger.describe(id, "", true, false));
+        Trade t = buy(true);
+        assertTrue(t.own && ledger.holdings().get(1).own);
+        assertEquals("長期做多・現貨・自己長抱", LedgerWords.kind(t));
+        ledger.close(t.id, d("100"), T0 + HOUR, Trade.ExitReason.MANUAL);
+        rejects(Code.ALREADY_CLOSED, () -> ledger.describe(t.id, "賣掉之後不能改", false, false));
+        assertEquals("整件事都不算數，備註也沒改", "", ledger.trade(t.id).note);
+        assertEquals("只改備註可以", "好", ledger.describe(t.id, "好", null, false).note);
+    }
+
+    @Test
+    public void oneLotOrTheWholeCoinCanBeChanged() {
+        Trade a = buy(false), b = buy(false), sold = buy(false);
+        OpenRequest q = longTerm("ETHUSDT");
+        Trade eth = ledger.open(q);
+        ledger.close(sold.id, d("100"), T0 + HOUR, Trade.ExitReason.MANUAL);
+        ledger.describe(a.id, "核心", true, false);
+        assertTrue(ledger.trade(a.id).own);
+        assertFalse(ledger.trade(b.id).own);
+        ledger.describe(a.id, "核心", true, true);
+        assertTrue(ledger.trade(b.id).own);
+        assertEquals("別筆的備註不動", "", ledger.trade(b.id).note);
+        assertFalse("別的幣、賣掉的都不動", ledger.trade(eth.id).own || ledger.trade(sold.id).own);
+        ledger.describe(a.id, "", false, false);
+        assertFalse(ledger.trade(a.id).own);
+        assertTrue(ledger.trade(b.id).own);
+    }
+
+    /** 沒照規則的賠錢不能讓規則停手，但一定要另外看得到。部分賣出也一樣。 */
+    @Test
+    public void ownSalesStayOutOfTheResultsButAreListed() {
+        OpenRequest q = longTerm("BTCUSDT");
+        q.qty = d("90");
+        q.own = true;
+        Trade t = ledger.open(q);
+        ledger.close(t.id, d("45"), d("20"), T0 + HOUR, Trade.ExitReason.MANUAL);
+        ledger.close(t.id, d("20"), T0 + 2 * HOUR, Trade.ExitReason.MANUAL);
+        Stats s = ledger.stats(Strategy.LONG_TERM, MAJORS, 0.005);
+        assertEquals(DrawdownLines.Level.NORMAL, s.level);
+        assertEquals(0, s.count);
+        assertEquals(0, s.pnl.signum());
+        assertEquals(2, s.ownCount);
+        // 90 × (20 − 100) 再扣成本
+        assertEquals(-7200 - 90 * 120 * 0.0013, s.ownPnl.doubleValue(), 1e-6);
+        assertTrue(ledger.exportCsv().contains(",是\r\n"));
+
+        L same = new L();
+        q.own = false;
+        t = same.ledger.open(q);
+        same.ledger.close(t.id, d("20"), T0 + HOUR, Trade.ExitReason.MANUAL);
+        assertEquals(DrawdownLines.Level.STOP, same.ledger.stats(Strategy.LONG_TERM, MAJORS, 0.005).level);
+    }
+
+    /** 舊的 App 看不懂這個標記，會叫人賣掉；版本 2 它會說「請更新」。 */
+    @Test
+    public void fileKeepsTheMarkAndBlocksOldApps() throws Exception {
+        Trade t = buy(false);
+        assertEquals(1, new JSONObject(ledger.exportJson(null)).getInt("version"));
+        assertFalse(ledger.exportJson(null).contains("own"));
+        ledger.describe(t.id, "", true, false);
+        String file = ledger.exportJson(null);
+        assertEquals(2, new JSONObject(file).getInt("version"));
+        L other = new L();
+        other.ledger.importJson(file);
+        assertEquals(ledger.trades(), other.ledger.trades());
+        other.ledger.describe(t.id, "", false, false);
+        assertEquals("標記不一樣是衝突，不是一樣", 1, other.ledger.importJson(file).conflicts.size());
+        assertFalse("保留手機上的", other.ledger.trade(t.id).own);
+    }
+
+    @Test
+    public void markOnAnythingButLongTermIsABadFile() {
+        ledger.open(mid("SOLUSDT"));
+        String file = ledger.exportJson(null).replace("\"note\":\"\"", "\"note\":\"\",\"own\":true");
+        rejects(Code.BAD_FILE, () -> new L().ledger.importJson(file));
+    }
+
+    /** 幣本位避險賺到的幣：手上的全是自己長抱才跟著標，不然會叫人賣掉那一點點。 */
+    @Test
+    public void coinProfitFollowsWhatIsHeld() {
+        for (boolean mixed : new boolean[] {false, true}) {
+            L x = new L();
+            OpenRequest q = longTerm("BTCUSDT");
+            q.own = true;
+            x.ledger.open(q);
+            q.own = false;
+            if (mixed) x.ledger.open(q);
+            Hedge h = x.ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.COIN, "100", "5", "5"));
+            x.ledger.closeHedge(h.id, null, d("80"), T0 + 2 * HOUR, false);
+            Trade gained = x.ledger.trades().get(mixed ? 2 : 1);
+            assertEquals("幣本位避險賺到的幣", gained.note);
+            assertEquals(!mixed, gained.own);
+        }
+    }
+
+    // ---- 匯入後同一種避險有兩筆 ----
+
+    @Test
+    public void importedDuplicateHedgeIsNamedUntilItIsFixed() {
+        buy(true);
+        Hedge h = ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.USDT, "100", "0.5", "50"));
+        String backup = ledger.exportJson(null);
+        ledger.deleteHedge(h.id);
+        Hedge again = ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.USDT, "100", "0.4", "50"));
+        ImportReport r = ledger.previewImport(backup);
+        assertEquals(java.util.List.of("BTCUSDT"), r.doubled);
+        assertTrue(LedgerWords.report(r, false).toString().contains("BTC 同一種避險空單會有兩筆"));
+        ledger.importJson(backup);
+        assertEquals(Hedge.Kind.USDT, ledger.exposure("BTCUSDT").doubled());
+        assertEquals("已經有的不再說一次", java.util.List.of(), ledger.previewImport(backup).doubled);
+        ledger.deleteHedge(again.id);
+        assertNull(ledger.exposure("BTCUSDT").doubled());
+        ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.COIN, "100", "1", "0.5"));
+        assertNull("兩種合約各一筆是正常的", ledger.exposure("BTCUSDT").doubled());
+    }
+}

@@ -197,7 +197,7 @@ public class MainActivity extends BaseActivity {
         head.addView(right, rp);
         words.addView(head);
         if (beside) words = left;
-        for (Tile.Text t : Face.stopLines(r.stops, r, false)) words.addView(t.warn() ? Ui.warn(this, t.words()) : Ui.body(this, t.words()), Ui.gap(this, 4));
+        for (Tile.Text t : Face.stopLines(Face.urgent(r), r, false)) words.addView(t.warn() ? Ui.warn(this, t.words()) : Ui.body(this, t.words()), Ui.gap(this, 4));
         if (r.hedge != null) words.addView(r.hedgeTrouble() ? Ui.warn(this, Words.hedge(r)) : Ui.body(this, Words.hedge(r)), Ui.gap(this, 4));
         if (Words.signalToo(r) != null) words.addView(Ui.body(this, Words.signalToo(r)), Ui.gap(this, 4));
         for (String reason : Words.explain(r, p)) words.addView(Ui.note(this, reason), Ui.gap(this, 2));

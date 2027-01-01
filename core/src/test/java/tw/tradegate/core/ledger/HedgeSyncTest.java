@@ -100,6 +100,18 @@ public class HedgeSyncTest {
         assertEquals(end[0], end[1], 1e-7);
     }
 
+    /** 先記了第一筆和最後一次加開，再補中間那筆：真的發生過，不能擋。比最後一次加開晚的照樣檢查。 */
+    @Test public void middleLegCanBeFilledIn() {
+        L l = new L();
+        spot(l, "60000", "1", "200000", T0);
+        l.ledger.openHedge(at(hedge(Hedge.Kind.USDT, "50000", "0.3", "3000"), T0 + HOUR));
+        l.ledger.openHedge(at(hedge(Hedge.Kind.USDT, "40000", "0.3", "3000"), T0 + 5 * HOUR));
+        HedgeRequest q = at(hedge(Hedge.Kind.USDT, "60000", "0.2", "1500"), T0 + 6 * HOUR);
+        rejects(LedgerException.Code.HEDGE_MARGIN, () -> l.ledger.openHedge(q));
+        q.openedAt = T0 + 3 * HOUR;
+        assertEquals(0.8, l.ledger.openHedge(q).size.doubleValue(), 1e-9);
+    }
+
     /** 避險賺到的幣後來整筆被另一次避險賠掉：來源被改寫，同一批認不出來。 */
     @Test public void profitLotLosesItsOrigin() {
         L a = new L(), b = new L();

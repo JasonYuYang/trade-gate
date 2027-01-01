@@ -57,6 +57,7 @@ public final class Trade {
         BigDecimal exit;
         Long closedAt;
         ExitReason exitReason;
+        boolean own;
     }
 
     public final String id, symbol;
@@ -86,6 +87,8 @@ public final class Trade {
     final String from;
     /** 幣本位平倉時，因為哪一筆避險單而買進或賣掉的；不是就是 null。 */
     final String hedge;
+    /** 長期現貨裡，使用者說要自己長抱、不照規則賣的：不提醒賣出，也不算進長期成績。 */
+    public final boolean own;
 
     Trade(Fields f) {
         id = f.id;
@@ -108,6 +111,7 @@ public final class Trade {
         note = f.note;
         from = f.from;
         hedge = f.hedge;
+        own = f.own;
     }
 
     Fields edit() {
@@ -132,6 +136,7 @@ public final class Trade {
         f.note = note;
         f.from = from;
         f.hedge = hedge;
+        f.own = own;
         return f;
     }
 
@@ -222,12 +227,12 @@ public final class Trade {
         BigDecimal stop = currentStop();
         return new Holding(id, symbol, strategy, market, direction, entry.doubleValue(), qty.doubleValue(),
                 stop == null ? Double.NaN : stop.doubleValue(), occupiedRisk(), cashUsed().doubleValue(), openedAt,
-                stops.isEmpty() ? openedAt : stops.get(stops.size() - 1).at);
+                stops.isEmpty() ? openedAt : stops.get(stops.size() - 1).at, own);
     }
 
     private List<Object> all() {
         return Arrays.asList(id, symbol, strategy, market, direction, entry, qty, openedAt, costRate, equity, risk,
-                rewardRisk, stops, violations, exit, closedAt, exitReason, note, from, hedge);
+                rewardRisk, stops, violations, exit, closedAt, exitReason, note, from, hedge, own);
     }
 
     /** 每個欄位都一樣才算一樣；匯入時靠這個分辨「重複」和「衝突」。 */

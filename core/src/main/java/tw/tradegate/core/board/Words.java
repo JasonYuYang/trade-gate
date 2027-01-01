@@ -5,6 +5,7 @@ import tw.tradegate.core.data.CoinData;
 import tw.tradegate.core.data.ErrorKind;
 import tw.tradegate.core.data.Part;
 import tw.tradegate.core.ledger.Exposure;
+import tw.tradegate.core.ledger.Hedge;
 import tw.tradegate.rules.Allocator;
 import tw.tradegate.rules.CoinCheck;
 import tw.tradegate.rules.Direction;
@@ -319,7 +320,8 @@ public final class Words {
     public static String longTermToday(Board b) {
         List<String> sell = new ArrayList<>(), buy = new ArrayList<>();
         for (Board.Row r : b.rows) {
-            if (r.longAdvice == LongTerm.Advice.SELL_ALL) sell.add(base(r.symbol()) + (r.hedge == null ? "" : "（先平避險空單）"));
+            if (r.longAdvice == LongTerm.Advice.SELL_ALL) sell.add(base(r.symbol()) + (r.hedge == null ? r.mixed() ? "（自己長抱的除外）" : ""
+                    : r.mixed() ? "（先平避險空單；自己長抱的除外）" : "（先平避險空單）"));
             else if (r.longAdvice == LongTerm.Advice.ADJUST && r.longShare < r.check.longTerm.target
                     && r.block == CoinData.Block.NONE && b.longLevel != DrawdownLines.Level.STOP) buy.add(base(r.symbol()));
         }
@@ -350,6 +352,7 @@ public final class Words {
     public static String hedge(Exposure e, Double price) {
         BigDecimal now = price == null ? null : BigDecimal.valueOf(price), over = e.uncovered();
         if (now != null && e.dead(now)) return "避險空單可能已被強平，請到交易所確認";
+        if (e.doubled() != null) return (e.doubled() == Hedge.Kind.COIN ? "幣本位" : "USDT 本位") + "避險有兩筆，可能重複記了，請到帳本處理";
         if (over.signum() > 0) return "避險空單比現貨多 " + coins(over) + " 顆，多的不是避險";
         if (now != null && e.pastPlan(now)) return "已漲到你設的價，照計畫該收掉避險空單";
         if (now != null && e.mergedDead(now)) return "如果是全倉，避險和訊號空單可能已被強平，請到交易所確認";
@@ -378,7 +381,7 @@ public final class Words {
             case MAYBE_HIT: return "價格碰過止損 " + price(s.to) + "，請確認是否已出場";
             case NO_DATA: return "資料不足，算不出今天的止損";
             case KEEP: return "止損不用動：" + price(s.to);
-            default: return "長期持有";
+            default: return s.holding.own ? OWN : "長期持有";
         }
     }
 
@@ -390,6 +393,7 @@ public final class Words {
         return "目標 " + percent(l.target) + "（" + l.onCount + "/4 條線）";
     }
 
+    public static final String OWN = "自己長抱，不照規則賣";
     public static final String LEDGER_UNREADABLE = "帳本讀不到，無法判斷額度";
     public static final String UNTESTED_SHORT = "未回測";
     public static final String UNTESTED = "這個幣沒有回測，規則不一定適用";

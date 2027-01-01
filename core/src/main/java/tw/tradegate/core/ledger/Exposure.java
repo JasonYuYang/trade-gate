@@ -93,6 +93,12 @@ public final class Exposure {
         return all.isEmpty() ? null : all.get(0);
     }
 
+    /** 有兩筆以上的那種合約；沒有是 null。交易所只會有一筆，通常是匯入舊檔案重複了。 */
+    public Hedge.Kind doubled() {
+        for (Hedge.Kind k : Hedge.Kind.values()) if (of(k).size() > 1) return k;
+        return null;
+    }
+
     /** 有沒有這種合約的避險單。 */
     public boolean has(Hedge.Kind k) {
         return !of(k).isEmpty();

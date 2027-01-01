@@ -107,7 +107,7 @@ public final class LedgerWords {
     }
 
     public static String kind(Trade t) {
-        return Words.strategy(t.strategy) + Words.direction(t.direction) + "・" + (t.market == Market.SPOT ? "現貨" : "合約");
+        return Words.strategy(t.strategy) + Words.direction(t.direction) + "・" + (t.market == Market.SPOT ? "現貨" : "合約") + (t.own ? "・自己長抱" : "");
     }
 
     // ---- 賺賠：顏色之外一定有 ▲▼ 或文字 ----
@@ -202,6 +202,9 @@ public final class LedgerWords {
         }
         for (String s : r.uncovered) {
             out.add("注意：匯入後，" + Words.base(s) + " 的避險空單會比長期現貨多。多出來的部分不是避險");
+        }
+        for (String s : r.doubled) {
+            out.add("注意：匯入後，" + Words.base(s) + " 同一種避險空單會有兩筆，可能是同一筆重複了。匯入後請到帳本處理");
         }
         return out;
     }

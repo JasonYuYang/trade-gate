@@ -35,6 +35,7 @@ import tw.tradegate.core.ledger.HedgeRequest;
 import tw.tradegate.core.ledger.Ledger;
 import tw.tradegate.core.ledger.OpenRequest;
 import tw.tradegate.core.ledger.Trade;
+import tw.tradegate.core.ledger.TradeForm;
 import tw.tradegate.core.ledger.Violation;
 import tw.tradegate.rules.Direction;
 import tw.tradegate.rules.DrawdownLines;
@@ -263,6 +264,71 @@ public class LedgerPagesTest {
             waitFor(a, "確定出場");
         });
         shots("trade-note", TradeActivity.class, TradeActivity.on(context(), TradeActivity.NOTE, sol), "記下來", null);
+    }
+
+    // ---- 自己長抱（docs/hold.md） ----
+
+    /** 平的走勢，長期目標是 0%：原本會叫人賣。走一遍改成自己長抱，再看首頁、判斷、帳本都不再叫。 */
+    @Test
+    public void ownHoldingFromTheLedger() {
+        Trade a = spot();
+        OpenRequest q = request("BTCUSDT", NOW - 2 * DAY);
+        q.strategy = Strategy.LONG_TERM;
+        q.stop = null;
+        q.qty = new BigDecimal("1");
+        Trade b = app.ledger().open(q);
+        shots("ledger-must-sell", LedgerActivity.class, null, "長期目標 0%，要賣出", x -> assertNotNull(find(x, "按「修改」可以改")));
+        Intent edit = TradeActivity.on(context(), TradeActivity.NOTE, a.id).putExtra(TradeActivity.KEEPING, true);
+        shots("hold-edit", TradeActivity.class, edit, "這筆怎麼抱", x -> assertNotNull(find(x, "修改長期現貨")));
+        app.ledger().describe(a.id, "", true, false);
+        shots("ledger-hold-mixed", LedgerActivity.class, null, "自己長抱，不照規則賣", x -> assertNotNull(find(x, "長期目標 0%，照規則的要賣出")));
+        shots("main-hold-mixed", MainActivity.class, null, "BTC（自己長抱的除外） 要賣出", null);
+        app.ledger().describe(a.id, "", true, true);
+        assertTrue(app.ledger().trade(b.id).own);
+        shots("ledger-hold", LedgerActivity.class, null, "自己長抱，不照規則賣", x -> {
+            assertNull(find(x, "要賣出"));
+            assertNull(find(x, "就全部賣出"));
+        });
+        shots("main-hold", MainActivity.class, null, "自己長抱，不照規則賣", x -> assertNull(find(x, "要賣出")));
+        app.ledger().close(b.id, new BigDecimal("50"), NOW, Trade.ExitReason.MANUAL);
+        shots("ledger-hold-sold", LedgerActivity.class, null, "另有自己長抱的 1 筆", null);
+    }
+
+    /** 新買的預設跟手上的一樣；選了就照選的，旋轉也不會不見。 */
+    @Test
+    public void newLotFollowsWhatIsHeld() {
+        Board.Row none = app.board().rows.get(0);
+        assertFalse(TradeForm.from(none, Strategy.LONG_TERM, app.settings).own(none));
+        app.ledger().describe(spot().id, "", true, false);
+        Board.Row held = app.board().rows.get(0);
+        TradeForm f = TradeForm.from(held, Strategy.LONG_TERM, app.settings);
+        assertTrue(f.own(held));
+        assertEquals("不照規則，不幫他算要補多少", "", f.qty);
+        f.own = false;
+        assertFalse(TradeForm.restore(f.save()).own(held));
+        f.strategy = Strategy.MID;
+        f.own = true;
+        assertFalse(f.own(held));
+        shots("trade-long-own", TradeActivity.class, TradeActivity.newTrade(context(), "BTCUSDT", Strategy.LONG_TERM), "規則說要賣時，不會提醒你", x -> {
+            field(x, "數量").setText("2");
+            tap(x, "記下來");
+            until(x::isFinishing);
+        });
+        List<Trade> all = app.ledger().trades();
+        assertTrue(all.get(all.size() - 1).own);
+    }
+
+    /** 匯入舊備份後同一種避險有兩筆：首頁和帳本都要說，並說怎麼處理。 */
+    @Test
+    public void duplicateHedgeIsShown() {
+        spot();
+        Hedge h = hedge(Hedge.Kind.USDT, "50", "5000");
+        String backup = app.ledger().exportJson(null);
+        app.ledger().deleteHedge(h.id);
+        hedge(Hedge.Kind.USDT, "40", "5000");
+        app.ledger().importJson(backup);
+        shots("ledger-hedge-double", LedgerActivity.class, null, "USDT 本位避險有兩筆", x -> assertNotNull(find(x, "交易所裡，同一個幣")));
+        shots("main-hedge-double", MainActivity.class, null, "BTC USDT 本位避險有兩筆", null);
     }
 
     // ---- 避險（docs/hedge.md） ----

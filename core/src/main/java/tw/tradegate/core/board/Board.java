@@ -87,13 +87,15 @@ public final class Board {
         public final List<StopAdvice> stops;
         /** 長期實際占比；沒填總資金或沒有價格是 null。 */
         public final Double longShare;
+        /** 其中自己長抱、不照規則的占多少；算不出來是 null。 */
+        public final Double ownShare;
         /** 長期要不要調整；算不出來是 null。 */
         public final LongTerm.Advice longAdvice;
         /** 這個幣的避險空單和現貨合計；沒有避險是 null。 */
         public final Exposure hedge;
 
         Row(CoinData coin, CoinData.Block block, CoinCheck.Result check, Plan mid, Plan shortTerm,
-            List<StopAdvice> stops, Double longShare, LongTerm.Advice longAdvice, Exposure hedge) {
+            List<StopAdvice> stops, Double longShare, Double ownShare, LongTerm.Advice longAdvice, Exposure hedge) {
             this.hedge = hedge;
             this.coin = coin;
             this.block = block;
@@ -102,6 +104,7 @@ public final class Board {
             this.shortTerm = shortTerm;
             this.stops = stops;
             this.longShare = longShare;
+            this.ownShare = ownShare;
             this.longAdvice = longAdvice;
         }
 
@@ -111,6 +114,26 @@ public final class Board {
 
         public boolean held() {
             return !stops.isEmpty();
+        }
+
+        /** 手上的長期現貨全部都是自己長抱（至少一筆）：長期規則不提醒買，也不提醒賣。 */
+        public boolean onlyOwn() {
+            return anyOwn() && !anyRule();
+        }
+
+        /** 有自己長抱的，也有照規則的。 */
+        public boolean mixed() {
+            return anyOwn() && anyRule();
+        }
+
+        private boolean anyOwn() {
+            for (StopAdvice s : stops) if (s.holding.own) return true;
+            return false;
+        }
+
+        private boolean anyRule() {
+            for (StopAdvice s : stops) if (s.holding.strategy == Strategy.LONG_TERM && !s.holding.own) return true;
+            return false;
         }
 
         /** 持倉都是長期現貨（至少一筆）。 */
@@ -126,10 +149,10 @@ public final class Board {
                     && (p.slot == null || p.slot.outcome != Allocator.Outcome.ALREADY_HELD);
         }
 
-        /** 避險空單要處理：超過現貨、可能已被強平，或漲到自己設的收掉價。 */
+        /** 避險空單要處理：同一種合約有兩筆、超過現貨、可能已被強平，或漲到自己設的收掉價。 */
         public boolean hedgeTrouble() {
             if (hedge == null) return false;
-            if (hedge.uncovered().signum() > 0) return true;
+            if (hedge.doubled() != null || hedge.uncovered().signum() > 0) return true;
             if (coin.price.value == null) return false;
             BigDecimal now = BigDecimal.valueOf(coin.price.value);
             return hedge.dead(now) || hedge.pastPlan(now) || hedge.mergedDead(now);
@@ -278,20 +301,23 @@ public final class Board {
             CoinCheck.Result r = checks.get(i);
             CoinData.Block block = c.block(snap.now);
             List<StopAdvice> stops = new ArrayList<>();
-            double longValue = 0;
+            double longValue = 0, ownValue = 0;
             for (Holding h : book.holdings) {
                 if (!h.symbol.equals(c.symbol)) continue;
                 stops.add(StopAdvice.of(h, r, h.strategy == Strategy.MID ? c.daily.value : c.h4.value));
                 if (h.strategy == Strategy.LONG_TERM && c.price.value != null) longValue += h.qty * c.price.value;
+                if (h.own && c.price.value != null) ownValue += h.qty * c.price.value;
             }
-            Double share = null;
+            Double share = null, own = null;
             LongTerm.Advice advice = null;
             if (book.readable && r.longTerm != null && r.longTerm.target != null && settings.equity() != null && c.price.value != null) {
                 share = longValue / settings.equity();
-                advice = LongTerm.advise(share, r.longTerm.target);
+                own = ownValue / settings.equity();
+                // 占比照全部算，才不會叫抱著很多的人再買；但全部都是自己長抱的話，規則就不管
+                advice = ownValue > 0 && ownValue == longValue ? LongTerm.Advice.HOLD : LongTerm.advise(share, r.longTerm.target);
             }
             rows.add(new Row(c, block, r, drafts.get(2 * i).done(), drafts.get(2 * i + 1).done(),
-                    Collections.unmodifiableList(stops), share, advice, book.hedged.get(c.symbol)));
+                    Collections.unmodifiableList(stops), share, own, advice, book.hedged.get(c.symbol)));
             if (c.daily.value != null) {
                 any = true;
                 oldest = oldest == 0 ? c.daily.fetchedAt : Math.min(oldest, c.daily.fetchedAt);

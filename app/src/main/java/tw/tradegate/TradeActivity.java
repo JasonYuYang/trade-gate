@@ -43,6 +43,8 @@ import java.util.Set;
  */
 public class TradeActivity extends BaseActivity {
     static final String MOVE = "move", CLOSE = "close", NOTE = "note";
+    /** 從還沒賣掉的長期打開備註：那一頁還能改怎麼抱。 */
+    static final String KEEPING = "keeping";
     private static final String OPEN = "open", MODE = "mode", ID = "id", SYMBOL = "symbol", STRATEGY = "strategy";
     private static final Strategy[] STRATEGIES = {Strategy.MID, Strategy.SHORT, Strategy.LONG_TERM};
     private static final Trade.ExitReason[] REASONS = {Trade.ExitReason.STOP_HIT, Trade.ExitReason.STOP_PASSED,
@@ -70,6 +72,8 @@ public class TradeActivity extends BaseActivity {
         TradeForm fresh;
         Trade trade;
         StopAdvice advice;
+        /** 這個幣還沒賣掉的長期有幾筆。 */
+        int lots;
     }
 
     /** 按下存檔的結果。 */
@@ -89,6 +93,9 @@ public class TradeActivity extends BaseActivity {
     private String price, note, part;
     private Long at;
     private Trade.ExitReason reason;
+    /** 長期改成自己長抱或照規則；null 是還沒動。all 是這個幣的長期全部一起改。 */
+    private Boolean own;
+    private boolean all;
     /** 存好之後要提醒的話；還沒存是 null。 */
     private String done;
 
@@ -107,7 +114,7 @@ public class TradeActivity extends BaseActivity {
 
     @Override
     protected String title() {
-        return mode.equals(MOVE) ? "移動止損" : mode.equals(CLOSE) ? "記錄出場" : mode.equals(NOTE) ? "備註" : "記一筆模擬單";
+        return mode.equals(MOVE) ? "移動止損" : mode.equals(CLOSE) ? "記錄出場" : mode.equals(NOTE) ? getIntent().getBooleanExtra(KEEPING, false) ? "修改長期現貨" : "備註" : "記一筆模擬單";
     }
 
     @Override
@@ -123,6 +130,8 @@ public class TradeActivity extends BaseActivity {
             part = state.getString("part");
             at = state.containsKey("at") ? state.getLong("at") : null;
             reason = state.containsKey("reason") ? Trade.ExitReason.valueOf(state.getString("reason")) : null;
+            own = state.containsKey("own") ? state.getBoolean("own") : null;
+            all = state.getBoolean("all");
             done = state.getString("done");
             sameContract = state.getBoolean("same");
         }
@@ -138,6 +147,8 @@ public class TradeActivity extends BaseActivity {
         out.putString("part", part);
         if (at != null) out.putLong("at", at);
         if (reason != null) out.putString("reason", reason.name());
+        if (own != null) out.putBoolean("own", own);
+        out.putBoolean("all", all);
         out.putString("done", done);
         out.putBoolean("same", sameContract);
     }
@@ -178,6 +189,9 @@ public class TradeActivity extends BaseActivity {
             if (id != null) {
                 a.trade = l.trade(id);
                 if (a.trade == null) a.error = LedgerWords.error(LedgerException.Code.NOT_FOUND);
+                else for (Trade t : l.trades()) {
+                    if (t.isOpen() && t.strategy == Strategy.LONG_TERM && t.symbol.equals(a.trade.symbol)) a.lots++;
+                }
             } else {
                 String symbol = getIntent().getStringExtra(SYMBOL), s = getIntent().getStringExtra(STRATEGY);
                 Strategy st = s == null ? Strategy.MID : Strategy.valueOf(s);
@@ -280,6 +294,7 @@ public class TradeActivity extends BaseActivity {
             } else {
                 LedgerUi.error(c, errors.get(Field.DIRECTION));
                 c.addView(Ui.note(this, "長期只買現貨，不設止損；每次買進記一筆。只有 BTC、ETH。"), Ui.gap(this, 10));
+                keep(c, form.own(row), v -> form.own = v);
             }
         }
 
@@ -311,6 +326,20 @@ public class TradeActivity extends BaseActivity {
         });
         if (!form.longTerm()) content.addView(remind(), Ui.gap(this, 10));
         hints();
+    }
+
+    private static final String[] KEEP = {"照長期規則", "自己長抱，不照規則賣"};
+
+    /** 照規則還是自己長抱。 */
+    private void keep(LinearLayout to, boolean now, java.util.function.Consumer<Boolean> set) {
+        LedgerUi.choice(to, "這筆怎麼抱", KEEP[now ? 1 : 0], KEEP, null, i -> pick(() -> set.accept(i == 1)));
+        to.addView(Ui.note(this, now ? "規則說要賣時，不會提醒你。跌再多也要自己決定；賣掉後的賺賠另外列，不算進長期成績。"
+                : "規則的目標變成 0% 時，會提醒你全部賣出。"), Ui.gap(this, 4));
+    }
+
+    /** 備註頁這筆，可不可以改怎麼抱：還沒賣掉的長期才行。 */
+    private boolean keepable() {
+        return around.trade != null && around.trade.isOpen() && around.trade.strategy == Strategy.LONG_TERM;
     }
 
     private static String[] names(Strategy[] all) {
@@ -370,6 +399,13 @@ public class TradeActivity extends BaseActivity {
         content.addView(c, Ui.gap(this, 8));
         c.addView(Ui.heading(this, Words.base(t.symbol) + "　" + LedgerWords.kind(t)));
         if (mode.equals(NOTE)) {
+            if (keepable()) {
+                keep(c, own == null ? t.own : own, v -> own = v);
+                if (around.lots > 1 && own != null) {
+                    String[] which = {"只有這一筆", Words.base(t.symbol) + " 的長期全部（" + around.lots + " 筆）"};
+                    LedgerUi.choice(c, "要改哪些", which[all ? 1 : 0], which, null, i -> pick(() -> all = i == 1));
+                }
+            }
             EditText e = LedgerUi.field(c, "備註", note, false, null, s -> note = s);
             e.setSingleLine(false);
             e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -437,11 +473,13 @@ public class TradeActivity extends BaseActivity {
         String p = price, n = note, size = part, id = getIntent().getStringExtra(ID);
         Long time = at;
         Trade.ExitReason why = reason;
+        Boolean keep = own;
+        boolean every = all;
         load(() -> {
             Outcome o = new Outcome();
             o.problem = LedgerUi.attempt(() -> {
                 if (copy != null) open(app, copy, seen, o);
-                else edit(app, id, p, size, n, time, why, seen, o);
+                else edit(app, id, p, size, n, time, why, keep, every, seen, o);
             });
             if (o.saved) LedgerUi.redraw(this);
             return o;
@@ -455,6 +493,7 @@ public class TradeActivity extends BaseActivity {
                 return;
             }
             Board.Row row = around.rows.get(f.symbol);
+            f.own = f.own(row);
             Ledger l = app.ledger();
             TradeForm.Checked c = f.check(app.clock.now(), app.watchlist().symbols(), row == null ? null : f.filters(row.coin), l.account(null, around.prices));
             o.errors = c.errors;
@@ -468,10 +507,10 @@ public class TradeActivity extends BaseActivity {
         }
     }
 
-    private void edit(App app, String id, String text, String size, String newNote, Long time, Trade.ExitReason why, String seen, Outcome o) {
+    private void edit(App app, String id, String text, String size, String newNote, Long time, Trade.ExitReason why, Boolean keep, boolean every, String seen, Outcome o) {
         Ledger l = app.ledger();
         if (mode.equals(NOTE)) {
-            o.trade = l.setNote(id, newNote.trim());
+            o.trade = l.describe(id, newNote.trim(), keep, every);
             o.saved = true;
             return;
         }

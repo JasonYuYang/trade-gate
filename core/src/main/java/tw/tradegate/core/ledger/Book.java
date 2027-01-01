@@ -42,6 +42,7 @@ final class Book {
     /** 只懂版本 1 的 App 會把這份當成壞掉、換成空的；寫成版本 2，它才會說「請更新」。 */
     boolean needsVersion2() {
         if (!hedges.isEmpty()) return true;
+        for (Trade t : trades) if (t.own) return true; // 舊的 App 不認得，會叫人賣掉，存檔時還會把標記弄丟
         for (Trade t : trades) for (Violation v : t.violations) if (v.kind == Violation.Kind.HEDGE_UNCOVERED) return true;
         for (Trade a : trades) {
             if (!a.isOpen() || a.strategy != Strategy.LONG_TERM) continue;
@@ -50,6 +51,17 @@ final class Book {
             }
         }
         return false;
+    }
+
+    /** 這個幣還沒賣掉的長期現貨，是不是全部都是自己長抱；沒有長期是 false。 */
+    boolean allOwn(String symbol) {
+        boolean any = false;
+        for (Trade t : trades) {
+            if (!t.isOpen() || t.strategy != Strategy.LONG_TERM || !t.symbol.equals(symbol)) continue;
+            if (!t.own) return false;
+            any = true;
+        }
+        return any;
     }
 
     int hedgeIndex(String id) {

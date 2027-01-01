@@ -232,6 +232,31 @@ public class BoardTest {
         assertNull(Words.longTermToday(board(book(), "ETHUSDT")));
     }
 
+    private static Holding lot(String symbol, double qty, boolean own) {
+        return new Holding(symbol + qty, symbol, Strategy.LONG_TERM, Market.SPOT, Direction.LONG, 100, qty,
+                Double.NaN, 0, 100 * qty, NOW - DAY, NOW - DAY, own);
+    }
+
+    /** 自己長抱的不叫人賣、也不叫人再買；混著的只賣照規則的那部分，占比仍然全部算。 */
+    @Test
+    public void ownHoldingIsLeftAlone() {
+        down.add("ETHUSDT");
+        Board b = board(book(lot("ETHUSDT", 10, true)), "ETHUSDT");
+        assertNull(Words.longTermToday(b));
+        assertEquals(tw.tradegate.rules.LongTerm.Advice.HOLD, b.rows.get(0).longAdvice);
+        assertTrue(b.rows.get(0).onlyOwn());
+        assertEquals(Words.OWN, Words.stop(b.rows.get(0).stops.get(0)));
+        b = board(book(lot("ETHUSDT", 10, true), lot("ETHUSDT", 5, false)), "ETHUSDT");
+        assertEquals("長期（現貨）：ETH（自己長抱的除外） 要賣出", Words.longTermToday(b));
+        assertTrue(b.rows.get(0).mixed() && !b.rows.get(0).onlyOwn());
+        assertEquals(b.rows.get(0).longShare * 2 / 3, b.rows.get(0).ownShare, 1e-12);
+
+        up.add("BTCUSDT");
+        assertEquals("長期（現貨）：BTC 低於目標，可以買", Words.longTermToday(board(book(lot("BTCUSDT", 1, false)), "BTCUSDT")));
+        assertNull("不照規則，也不叫他補", Words.longTermToday(board(book(lot("BTCUSDT", 1, true)), "BTCUSDT")));
+        assertNull("自己長抱的已經很多，不再叫人買", Words.longTermToday(board(book(lot("BTCUSDT", 90, true), lot("BTCUSDT", 1, false)), "BTCUSDT")));
+    }
+
     /** 避險空單三種要處理的情況，各自都要跳出來；沒事的時候不吵。 */
     @Test
     public void hedgeTroubleIsRaisedForEachReason() {

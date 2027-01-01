@@ -33,7 +33,7 @@ record Tile(String base, String pill, Kind kind, String price, Trend trend, List
             pill = (p == r.shortTerm ? "短期" : "") + Words.verdict(p);
             kind = kind(p);
             out.add(new Text(Words.shortReason(r, p), false));
-            for (Text t : Face.stopLines(r.stops, r, false)) out.add(new Text("另有" + t.words(), t.warn()));
+            for (Text t : Face.stopLines(Face.urgent(r), r, false)) out.add(new Text("另有" + t.words(), t.warn()));
         } else if (r.held() || r.hedgeTrouble()) {
             out.addAll(Face.stopLines(Face.urgent(r), r, r.stops.size() > 1));
             pill = r.needsAction() ? "要處理" : "持倉";
