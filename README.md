@@ -25,6 +25,8 @@ Android 主畫面小工具。每天台北 08:00 日線收盤後，顯示觀察�
 **移除 App 會清掉帳本，請先匯出 JSON。** 從 debug 版換到固定金鑰版也要移除一次。
 固定金鑰的設定步驟在 `docs/signing.md`。
 
+還沒驗證的事（多數要用真機）列在 [`docs/unverified.md`](docs/unverified.md)。
+
 ## 程式怎麼分
 
 - `rules/`：規則引擎。純 Java 模組，沒有 Android、網路或時鐘；「現在幾點」和所有資料都由呼叫的人傳進來。
