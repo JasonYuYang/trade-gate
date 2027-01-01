@@ -49,7 +49,7 @@ public final class Hedge {
     public final long openedAt;
     /** 最後一次加開的時間；沒加開過是 null。 */
     final Long addedAt;
-    /** 最後一次存「修改」的時間：那時使用者看過交易所，確認這筆還在；沒有是 null。 */
+    /** 存「修改」時 K 棒看到哪個時間為止：那之前碰過的價格，使用者已經確認過；沒有是 null。 */
     final Long checkedAt;
     /** 還沒平倉時都是 null。 */
     public final BigDecimal exit;

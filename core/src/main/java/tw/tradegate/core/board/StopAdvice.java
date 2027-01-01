@@ -91,17 +91,32 @@ public final class StopAdvice {
         return false;
     }
 
-    /** 這個時間之後的已收盤 K 棒最高到過多少；沒有 K 棒是 null。4 小時線不夠久的部分用日線補。 */
+    /**
+     * 這個時間之後的已收盤 K 棒最高到過多少；沒有 K 棒是 null。4 小時線沒涵蓋到的（太早，或還沒更新到）用日線補。
+     * 跨過這個時間的那一根也算：寧可多問一次，也不要漏掉強平。
+     */
     static BigDecimal highSince(CoinData c, long at) {
         double high = 0;
-        List<Candle> h4 = c.h4.value == null ? List.of() : c.h4.value;
-        long fine = h4.isEmpty() ? Long.MAX_VALUE : h4.get(0).bar.openTime;
-        for (Candle k : h4) {
-            if (k.bar.openTime + RuleConfig.HOUR_MS / 2 >= at) high = Math.max(high, k.bar.high);
-        }
-        for (Candle k : c.daily.value == null ? List.<Candle>of() : c.daily.value) {
-            if (k.bar.openTime < fine && k.bar.openTime + RuleConfig.H4_MS >= at) high = Math.max(high, k.bar.high);
+        List<Candle> h4 = bars(c.h4.value), daily = bars(c.daily.value);
+        long first = h4.isEmpty() ? Long.MAX_VALUE : h4.get(0).bar.openTime, last = end(h4, RuleConfig.H4_MS);
+        for (Candle k : h4) if (k.bar.openTime + RuleConfig.H4_MS > at) high = Math.max(high, k.bar.high);
+        for (Candle k : daily) {
+            long close = k.bar.openTime + RuleConfig.DAY_MS;
+            if (close > at && (k.bar.openTime < first || close > last)) high = Math.max(high, k.bar.high);
         }
         return high == 0 ? null : BigDecimal.valueOf(high);
+    }
+
+    /** highSince 看到哪個時間為止；沒有 K 棒是 0。 */
+    static long seenUntil(CoinData c) {
+        return Math.max(end(bars(c.h4.value), RuleConfig.H4_MS), end(bars(c.daily.value), RuleConfig.DAY_MS));
+    }
+
+    private static List<Candle> bars(List<Candle> v) {
+        return v == null ? List.of() : v;
+    }
+
+    private static long end(List<Candle> v, long interval) {
+        return v.isEmpty() ? 0 : v.get(v.size() - 1).bar.openTime + interval;
     }
 }

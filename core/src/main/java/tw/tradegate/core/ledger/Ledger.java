@@ -492,6 +492,8 @@ public final class Ledger {
         public BigDecimal entry, size, margin;
         /** null 表示不設。 */
         public BigDecimal closeAbove;
+        /** 使用者看過、確認避險還在的 K 棒到哪個時間為止；0 是沒有看，之後碰過的價格照樣提醒。 */
+        public long seenUntil;
         /** 從開倉到現在的合計，包含已經平掉的部分；收到是正、付出是負。 */
         public BigDecimal funding;
         public String note = "";
@@ -508,7 +510,7 @@ public final class Ledger {
             Book b = load();
             int i = openHedgeIndex(b, id);
             Hedge.Fields f = edit(b, id, e).edit();
-            f.checkedAt = clock.now();
+            if (e.seenUntil > 0) f.checkedAt = Math.min(e.seenUntil, clock.now());
             Hedge h = new Hedge(f);
             b.hedges.set(i, h);
             save(b);

@@ -18,6 +18,7 @@ final class HedgeText {
     static final String HOW = "手上有 BTC、ETH 現貨想避險：先把現貨記成「長期」，再按那張卡上的「避險」。";
 
     static final String TOUCHED = "價格衝上去又掉回來，App 看不到交易所有沒有平掉。已經沒了，就按「平倉」記下來；還在的話，按「修改」再存一次，這個提醒就會消失。";
+    static final String MAYBE_GONE = "價格碰過強平價或收掉價，原本那筆可能已經不在。不在的話，先到帳本按「平倉」記下來，再記這筆，不然顆數會算太多。";
     static final String STILL_THERE = "存下去代表你到交易所看過，這筆避險還在。之前碰過的價格就不再提醒。";
 
     static final String ABOVE_LIQUIDATION = "你填的收掉價比強平價高，還沒到就先被強平了。";

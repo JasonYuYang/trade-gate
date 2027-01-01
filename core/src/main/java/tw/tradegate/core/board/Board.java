@@ -174,6 +174,11 @@ public final class Board {
                     && (p.slot == null || p.slot.outcome != Allocator.Outcome.ALREADY_HELD);
         }
 
+        /** hedgeTouched 看到哪個時間為止；之後才收盤的還沒看過。 */
+        public long hedgeSeenUntil() {
+            return StopAdvice.seenUntil(coin);
+        }
+
         /** 避險空單要處理：同一種合約有兩筆、超過現貨、可能已被強平，或漲到自己設的收掉價（包括衝上去又掉回來的）。 */
         public boolean hedgeTrouble() {
             if (hedge == null) return false;

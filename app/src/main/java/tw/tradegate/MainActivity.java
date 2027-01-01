@@ -65,6 +65,7 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onRestart() {
         super.onRestart();
+        asked = false;
         build(); // 停著的時候收不到更新
     }
 

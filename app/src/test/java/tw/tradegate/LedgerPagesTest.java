@@ -71,6 +71,15 @@ public class LedgerPagesTest {
         // SOL 緩漲、最後一天突破；其他是平的
         Http http = url -> {
             Http.Response r = fake.get(url);
+            if (r.code == 200 && spike > 0 && url.contains("/klines") && url.contains("BTCUSDT") && url.contains("interval=4h")) {
+                try {
+                    JSONArray b = new JSONArray(r.body);
+                    for (int i = 0; i < b.length(); i++) if (b.getJSONArray(i).getLong(0) == BAR) b.getJSONArray(i).put(2, String.valueOf(spike));
+                    r = new Http.Response(200, b.toString());
+                } catch (org.json.JSONException e) {
+                    throw new AssertionError(e);
+                }
+            }
             if (r.code != 200 || !url.contains("/klines") || !url.contains("SOLUSDT")) return r;
             try {
                 JSONArray a = new JSONArray(r.body);
@@ -85,6 +94,7 @@ public class LedgerPagesTest {
                 throw new AssertionError(e);
             }
         };
+        net = http;
         app = new App(kv, clock, http, null, 1);
         App.replace(app);
         app.settings.setEquity(10_000.0);
@@ -611,6 +621,87 @@ public class LedgerPagesTest {
         assertTrue(editing(h, e, "100.5").contains("現價已經超過你填的收掉價"));
         e.closeAbove = new BigDecimal("105");
         assertNull(editing(h, e, "100.5"));
+    }
+
+    /** 現在這根 4 小時線的開盤時間，和它衝到多高（0 是沒有）。 */
+    private static final long BAR = Math.floorDiv(NOW, 4 * 3_600_000L) * 4 * 3_600_000L, HR = 3_600_000L;
+    private double spike;
+    private Http net;
+
+    private void barCloses() {
+        clock.now = BAR + 4 * HR + 120_000;
+        new Refresher(app.store, app.calendar, net, clock).refresh(app.watchlist().symbols(), clock.now + 300_000, new CoinStore.Run());
+    }
+
+    private Board.Row btc() {
+        for (Board.Row r : app.board().rows) if (r.symbol().equals("BTCUSDT")) return r;
+        throw new AssertionError();
+    }
+
+    private Hedge openHedge(long at) {
+        HedgeRequest q = new HedgeRequest();
+        q.symbol = "BTCUSDT";
+        q.kind = Hedge.Kind.USDT;
+        q.entry = new BigDecimal("100");
+        q.size = new BigDecimal("5");
+        q.margin = new BigDecimal("100");
+        q.openedAt = at;
+        return app.ledger().openHedge(q);
+    }
+
+    /** 修改頁開著的時候才更新到「碰過強平價」：存之前要先問，問過才不再提醒。 */
+    @Test
+    public void touchFoundWhileEditingIsAskedFirst() {
+        spot();
+        Hedge h = openHedge(NOW - HR);
+        spike = 130;
+        clock.now = BAR + 3 * HR;
+        try (ActivityController<HedgeActivity> c = Robolectric.buildActivity(HedgeActivity.class, HedgeActivity.edit(context(), h.id)).setup()) {
+            waitFor(c.get(), "進場均價（美元）");
+            barCloses();
+            assertEquals(tw.tradegate.core.ledger.Exposure.Touched.LIQUIDATION, btc().hedgeTouched);
+            tap(c.get(), "記下來");
+            waitFor(c.get(), HedgeText.STILL_THERE);
+            assertFalse(c.get().isFinishing());
+            tap(c.get(), "確定，記下來");
+            until(c.get()::isFinishing);
+        }
+        assertEquals(tw.tradegate.core.ledger.Exposure.Touched.NONE, btc().hedgeTouched);
+    }
+
+    /** 這根還沒收盤時存過修改，收盤後發現衝過強平價，一樣要提醒。 */
+    @Test
+    public void editBeforeTheBarClosesDoesNotHideTheSpike() {
+        spot();
+        Hedge h = openHedge(NOW - HR);
+        spike = 130;
+        clock.now = BAR + 3 * HR;
+        try (ActivityController<HedgeActivity> c = Robolectric.buildActivity(HedgeActivity.class, HedgeActivity.edit(context(), h.id)).setup()) {
+            waitFor(c.get(), "進場均價（美元）");
+            tap(c.get(), "記下來");
+            until(c.get()::isFinishing);
+        }
+        barCloses();
+        assertEquals(tw.tradegate.core.ledger.Exposure.Touched.LIQUIDATION, btc().hedgeTouched);
+    }
+
+    /** 原本那筆可能已經被強平，再記一筆會併進去：先說。 */
+    @Test
+    public void addingToATouchedHedgeWarnsFirst() {
+        spot();
+        openHedge(NOW - HR);
+        spike = 130;
+        barCloses();
+        try (ActivityController<HedgeActivity> c = Robolectric.buildActivity(HedgeActivity.class, HedgeActivity.open(context(), "BTCUSDT")).setup()) {
+            waitFor(c.get(), "開下去會變怎樣");
+            tap(c.get(), HedgeText.kind(Hedge.Kind.COIN));
+            Shadows.shadowOf((android.app.AlertDialog) org.robolectric.shadows.ShadowAlertDialog.getLatestDialog()).clickOnItem(1);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            field(c.get(), "進場價（美元）").setText("100");
+            field(c.get(), "空幾顆").setText("5");
+            tap(c.get(), "看結果");
+            waitFor(c.get(), HedgeText.MAYBE_GONE);
+        }
     }
 
     private String editing(Hedge h, Ledger.HedgeEdit e, String price) {
