@@ -32,6 +32,9 @@ public final class Stats {
     /** R 的合計與平均，不含長期（長期沒有止損，沒有 R）；沒有就是 null。 */
     public final Double totalR, averageR;
     public final BigDecimal pnl;
+    /** 自己長抱、已經賣掉的：不算在上面任何一個數字裡，另外列才不會看不到。 */
+    public final int ownCount;
+    public final BigDecimal ownPnl;
     /** 目前的回撤和連虧，從上次確認停手之後起算；停手線用這兩個。 */
     public final double drawdown;
     public final int lossStreak;
@@ -88,13 +91,21 @@ public final class Stats {
         strategy = s;
         strict = s == Strategy.MID && DrawdownLines.strictMid(watchlist, risk);
         List<Trade> closed = new ArrayList<>();
+        int kept = 0;
+        BigDecimal keptPnl = BigDecimal.ZERO;
         int openCount = 0, marks = 0, marked = 0;
         for (Trade t : trades) {
             if (s != null && t.strategy != s) continue;
             marks += t.violations.size();
             if (!t.violations.isEmpty()) marked++;
             if (t.isOpen()) openCount++;
-            else closed.add(t);
+            else if (t.own && t.exitReason != Trade.ExitReason.HEDGE_LOSS) {
+                // 沒照規則買賣，算進來會誤觸規則的停手線
+                kept++;
+                keptPnl = keptPnl.add(t.pnl());
+            }
+            // 幣本位避險虧的幣是避險的結果，不是長期的一次買賣；算進來會誤觸停手線
+            else if (t.exitReason != Trade.ExitReason.HEDGE_LOSS) closed.add(t);
         }
         closed.sort(BY_EXIT);
         Set<String> seen = s == null ? new HashSet<>() : acknowledged(resets);
@@ -122,6 +133,8 @@ public final class Stats {
                 if (lv == DrawdownLines.Level.STOP) halted = t.closedAt;
             }
         }
+        ownCount = kept;
+        ownPnl = keptPnl;
         count = closed.size();
         open = openCount;
         wins = w;

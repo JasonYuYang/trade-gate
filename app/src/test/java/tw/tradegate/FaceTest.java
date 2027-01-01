@@ -133,6 +133,18 @@ public class FaceTest {
         assertEquals("ETH 長期持有", line(Face.brief(row(Scene.held(), "ETHUSDT"))));
     }
 
+    /** 自己長抱的不用賣，但不能蓋掉同一個幣另一筆要賣的。 */
+    @Test
+    public void ownHoldingDoesNotHideWhatMustBeSold() {
+        Scene s = new Scene().down("BTCUSDT").keep("BTCUSDT").refresh();
+        assertEquals("BTC 自己長抱，不照規則賣", line(Face.brief(row(s, "BTCUSDT"))));
+        assertFalse(row(s, "BTCUSDT").needsAction());
+        s.hold("BTCUSDT", Strategy.LONG_TERM, Direction.LONG, Double.NaN);
+        assertTrue(line(Face.brief(row(s, "BTCUSDT"))), line(Face.brief(row(s, "BTCUSDT"))).startsWith("BTC 長期：長期目標 0%，照規則的要賣出"));
+        assertTrue(line(Face.tight(row(s, "BTCUSDT"), false)).contains("照規則的要賣出"));
+        assertEquals(2, Face.stopLines(row(s, "BTCUSDT").stops, row(s, "BTCUSDT"), true).size());
+    }
+
     @Test
     public void largeShowsShortAndLongOnlyForMajors() {
         Scene s = Scene.normal();

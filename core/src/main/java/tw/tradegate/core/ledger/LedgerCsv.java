@@ -24,7 +24,7 @@ final class LedgerCsv {
         StringBuilder b = new StringBuilder("\uFEFF");
         row(b, "編號", "幣", "策略", "市場", "方向", "進場時間 UTC", "進場時間 台北", "進場價", "數量",
                 "名目 USDT", "進場時總資金", "風險%（減半後）", "目標盈虧比", "初始止損", "最後止損", "止損移動次數",
-                "出場時間 UTC", "出場時間 台北", "出場價", "出場原因", "賺賠 USDT（含成本）", "R", "違規", "備註");
+                "出場時間 UTC", "出場時間 台北", "出場價", "出場原因", "賺賠 USDT（含成本）", "R", "違規", "備註", "自己長抱");
         for (Trade t : trades) {
             StringBuilder marks = new StringBuilder();
             for (Violation v : t.violations) marks.append(marks.length() == 0 ? "" : ";").append(v.kind);
@@ -42,7 +42,7 @@ final class LedgerCsv {
                     // 只有給人看的檔案才四捨五入
                     pnl == null ? "" : num(pnl.setScale(8, RoundingMode.HALF_EVEN)),
                     r == null ? "" : num(BigDecimal.valueOf(r).setScale(4, RoundingMode.HALF_EVEN)),
-                    marks.toString(), safe(t.note));
+                    marks.toString(), safe(t.note), t.own ? "是" : "");
         }
         return b.toString();
     }

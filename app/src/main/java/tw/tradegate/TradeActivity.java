@@ -1,17 +1,15 @@
 package tw.tradegate;
 
-import android.app.DatePickerDialog;
-import android.app.TimePickerDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.InputType;
-import android.text.format.DateFormat;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import tw.tradegate.core.Keep;
 import tw.tradegate.core.board.Board;
 import tw.tradegate.core.board.StopAdvice;
 import tw.tradegate.core.board.Words;
@@ -31,11 +29,7 @@ import tw.tradegate.rules.Sizing;
 import tw.tradegate.rules.Strategy;
 
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -50,6 +44,8 @@ import java.util.Set;
  */
 public class TradeActivity extends BaseActivity {
     static final String MOVE = "move", CLOSE = "close", NOTE = "note";
+    /** 從還沒賣掉的長期打開備註：那一頁還能改怎麼抱。 */
+    static final String KEEPING = "keeping";
     private static final String OPEN = "open", MODE = "mode", ID = "id", SYMBOL = "symbol", STRATEGY = "strategy";
     private static final Strategy[] STRATEGIES = {Strategy.MID, Strategy.SHORT, Strategy.LONG_TERM};
     private static final Trade.ExitReason[] REASONS = {Trade.ExitReason.STOP_HIT, Trade.ExitReason.STOP_PASSED,
@@ -72,10 +68,15 @@ public class TradeActivity extends BaseActivity {
         String error;
         List<String> coins = new ArrayList<>();
         final Map<String, Board.Row> rows = new HashMap<>();
+        final Map<String, Double> prices = new HashMap<>();
+        /** 長期現貨用買進價算的帳戶；補記以前的單時用。 */
+        Allocator.Account past;
         Allocator.Account account;
         TradeForm fresh;
         Trade trade;
         StopAdvice advice;
+        /** 這個幣還沒賣掉的長期有幾筆。 */
+        int lots;
     }
 
     /** 按下存檔的結果。 */
@@ -92,16 +93,22 @@ public class TradeActivity extends BaseActivity {
     /** 只有「記一筆」用。 */
     private TradeForm form;
     /** 移動止損、出場、備註用。price 是 null 表示還沒帶入。 */
-    private String price, note;
+    private String price, note, part;
     private Long at;
     private Trade.ExitReason reason;
+    /** 長期改成自己長抱或照規則；null 是還沒動。all 是這個幣的長期全部一起改。 */
+    private Keep keep;
+    private boolean all;
+    /** 這一頁的出場只能記一次；可以只賣一部分，重複記不會被帳本擋下。 */
+    private String token = java.util.UUID.randomUUID().toString();
     /** 存好之後要提醒的話；還沒存是 null。 */
     private String done;
 
     private Map<Field, String> errors = new HashMap<>();
     /** 已經給使用者看過、等他再按一次的提醒。 */
     private String asked, problem;
-    private boolean saving;
+    /** 同一個幣同時有訊號空單和避險空單，掛止損時要小心。 */
+    private boolean saving, sameContract;
     private LinearLayout footer;
     private TextView sizeHint, riskHint;
 
@@ -112,7 +119,7 @@ public class TradeActivity extends BaseActivity {
 
     @Override
     protected String title() {
-        return mode.equals(MOVE) ? "移動止損" : mode.equals(CLOSE) ? "記錄出場" : mode.equals(NOTE) ? "備註" : "記一筆模擬單";
+        return mode.equals(MOVE) ? "移動止損" : mode.equals(CLOSE) ? "記錄出場" : mode.equals(NOTE) ? getIntent().getBooleanExtra(KEEPING, false) ? "修改長期現貨" : "備註" : "記一筆模擬單";
     }
 
     @Override
@@ -125,9 +132,14 @@ public class TradeActivity extends BaseActivity {
             if (f != null) form = TradeForm.restore(f);
             price = state.getString("price");
             note = state.getString("note");
+            part = state.getString("part");
             at = state.containsKey("at") ? state.getLong("at") : null;
             reason = state.containsKey("reason") ? Trade.ExitReason.valueOf(state.getString("reason")) : null;
+            keep = state.containsKey("keep") ? Keep.valueOf(state.getString("keep")) : null;
+            all = state.getBoolean("all");
             done = state.getString("done");
+            sameContract = state.getBoolean("same");
+            token = state.getString("token", token);
         }
         super.onCreate(state);
     }
@@ -138,9 +150,14 @@ public class TradeActivity extends BaseActivity {
         if (form != null) out.putSerializable("form", form.save());
         out.putString("price", price);
         out.putString("note", note);
+        out.putString("part", part);
         if (at != null) out.putLong("at", at);
         if (reason != null) out.putString("reason", reason.name());
+        if (keep != null) out.putString("keep", keep.name());
+        out.putBoolean("all", all);
         out.putString("done", done);
+        out.putBoolean("same", sameContract);
+        out.putString("token", token);
     }
 
     /** 正在打字，背景更新不重組這頁。 */
@@ -170,14 +187,19 @@ public class TradeActivity extends BaseActivity {
             Ledger l = app.ledger();
             Board b = app.board();
             a.coins = app.watchlist().symbols();
-            a.account = l.account(null);
             for (Board.Row r : b.rows) {
                 a.rows.put(r.symbol(), r);
+                if (r.coin.price.value != null) a.prices.put(r.symbol(), r.coin.price.value);
                 for (StopAdvice s : r.stops) if (s.holding.id.equals(id)) a.advice = s;
             }
+            a.account = l.account(null, a.prices);
+            a.past = l.account(null, Map.of());
             if (id != null) {
                 a.trade = l.trade(id);
                 if (a.trade == null) a.error = LedgerWords.error(LedgerException.Code.NOT_FOUND);
+                else for (Trade t : l.trades()) {
+                    if (t.isOpen() && t.strategy == Strategy.LONG_TERM && t.symbol.equals(a.trade.symbol)) a.lots++;
+                }
             } else {
                 String symbol = getIntent().getStringExtra(SYMBOL), s = getIntent().getStringExtra(STRATEGY);
                 Strategy st = s == null ? Strategy.MID : Strategy.valueOf(s);
@@ -204,6 +226,7 @@ public class TradeActivity extends BaseActivity {
         if (note == null) note = around.trade.note;
         StopAdvice a = around.advice;
         StopAdvice.Action action = a == null ? null : a.action;
+        if (part == null) part = Amounts.plain(around.trade.qty);
         if (reason == null) {
             reason = action == StopAdvice.Action.MAYBE_HIT ? Trade.ExitReason.STOP_HIT
                     : action == StopAdvice.Action.EXIT_NOW ? Trade.ExitReason.STOP_PASSED
@@ -279,6 +302,7 @@ public class TradeActivity extends BaseActivity {
             } else {
                 LedgerUi.error(c, errors.get(Field.DIRECTION));
                 c.addView(Ui.note(this, "長期只買現貨，不設止損；每次買進記一筆。只有 BTC、ETH。"), Ui.gap(this, 10));
+                keep(c, form.keep(), v -> form.keep = v);
             }
         }
 
@@ -312,6 +336,22 @@ public class TradeActivity extends BaseActivity {
         hints();
     }
 
+    private static final String[] KEEP = {"照長期規則", "自己長抱，可以買時提醒", "自己長抱，都不提醒"};
+
+    /** 照規則還是自己長抱。 */
+    private void keep(LinearLayout to, Keep now, java.util.function.Consumer<Keep> set) {
+        LedgerUi.choice(to, "這筆怎麼抱", KEEP[now.ordinal()], KEEP, null, i -> pick(() -> set.accept(Keep.values()[i])));
+        String alone = "跌再多也要自己決定；賣掉後的賺賠另外列，不算進長期成績。";
+        to.addView(Ui.note(this, now == Keep.RULE ? "規則的目標變成 0% 時，會提醒你全部賣出。"
+                : now == Keep.OWN_BUY ? "規則說要賣時，不會提醒你；低於目標時還是會說可以買。" + alone
+                : "規則說要賣時，不會提醒你。這個幣的長期全部都選這個，連可以買也不說；之後新買的要再選一次。" + alone), Ui.gap(this, 4));
+    }
+
+    /** 備註頁這筆，可不可以改怎麼抱：還沒賣掉的長期才行。 */
+    private boolean keepable() {
+        return around.trade != null && around.trade.isOpen() && around.trade.strategy == Strategy.LONG_TERM;
+    }
+
     private static String[] names(Strategy[] all) {
         String[] out = new String[all.length];
         for (int i = 0; i < all.length; i++) out[i] = Words.strategy(all[i]);
@@ -335,7 +375,7 @@ public class TradeActivity extends BaseActivity {
     private Sizing.Result size() {
         Board.Row row = around.rows.get(form.symbol);
         Filters f = row == null ? null : form.filters(row.coin);
-        return form.size(f, around.account, when(form.at));
+        return form.size(f, Ledger.pricesAt(around.prices, when(form.at), App.get(this).clock.now()) == around.prices ? around.account : around.past, when(form.at));
     }
 
     private long when(Long v) {
@@ -360,7 +400,8 @@ public class TradeActivity extends BaseActivity {
         sizeHint.setText(amount + (r == null ? "填好價格、止損、總資金和風險，才能算數量。"
                 : r.tooSmall ? "照這些數字算：資金不足，跳過。至少要 " + Words.usdt(r.requiredCapital) + " USDT。"
                 : "照這些數字算：" + Amounts.plain(r.qty) + "，碰到止損約虧 " + Words.usdt(r.lossAtStop) + " USDT。"));
-        riskHint.setText(form.gateAt(when(form.at)) == Gate.Decision.HALF ? "今天減半，實際用這個數字的一半。" : "中期最多 2%，短期最多 1%。");
+        // 從長期切過來時，畫面還沒重畫，沒有這一格
+        if (riskHint != null) riskHint.setText(form.gateAt(when(form.at)) == Gate.Decision.HALF ? "今天減半，實際用這個數字的一半。" : "中期最多 2%，短期最多 1%。");
     }
 
     private void showExisting() {
@@ -369,17 +410,28 @@ public class TradeActivity extends BaseActivity {
         content.addView(c, Ui.gap(this, 8));
         c.addView(Ui.heading(this, Words.base(t.symbol) + "　" + LedgerWords.kind(t)));
         if (mode.equals(NOTE)) {
+            if (keepable()) {
+                c.addView(Ui.note(this, "進場 " + Words.price(t.entry.doubleValue()) + "・" + Amounts.plain(t.qty) + " 顆・"
+                        + LedgerWords.when(t.openedAt, App.get(this).clock.now(), zone)), Ui.gap(this, 4));
+                keep(c, keep == null ? t.keep : keep, v -> keep = v);
+                if (around.lots > 1 && keep != null) {
+                    String[] which = {"只有這一筆", Words.base(t.symbol) + " 的長期全部（" + around.lots + " 筆）"};
+                    LedgerUi.choice(c, "要改哪些", which[all ? 1 : 0], which, null, i -> pick(() -> all = i == 1));
+                }
+            }
             EditText e = LedgerUi.field(c, "備註", note, false, null, s -> note = s);
             e.setSingleLine(false);
             e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             e.setMinLines(3);
             return;
         }
-        if (around.advice != null) c.addView(Ui.body(this, Words.stop(around.advice)), Ui.gap(this, 4));
+        Board.Row row = around.rows.get(t.symbol);
+        if (around.advice != null) c.addView(Ui.body(this, Face.stopWords(around.advice, row, false)), Ui.gap(this, 4));
         c.addView(Ui.pair(this, "進場價", Words.price(t.entry.doubleValue())), Ui.gap(this, 6));
         if (t.currentStop() != null) c.addView(Ui.pair(this, "現在的止損", Words.price(t.currentStop().doubleValue())));
         boolean move = mode.equals(MOVE);
         number(c, move ? "新的止損價（USDT）" : "出場價（USDT）", price, move ? Field.STOP : Field.ENTRY, s -> price = s);
+        if (!move && t.strategy == Strategy.LONG_TERM) number(c, "這次賣幾顆（全部是 " + Amounts.plain(t.qty) + "）", part, Field.QTY, s -> part = s);
         if (!move) {
             String[] names = new String[REASONS.length];
             for (int i = 0; i < names.length; i++) names[i] = LedgerWords.exitReason(REASONS[i]);
@@ -398,28 +450,7 @@ public class TradeActivity extends BaseActivity {
     // ---- 時間 ----
 
     private void time(LinearLayout to, String label, Long value, String error, java.util.function.Consumer<Long> set) {
-        long now = App.get(this).clock.now();
-        to.addView(Ui.note(this, label), Ui.gap(this, 12));
-        String text = value == null ? "現在" : LedgerWords.when(value, now, zone);
-        TextView b = LedgerUi.picker(this, text, () -> pickTime(value == null ? now : value, v -> pick(() -> set.accept(v))));
-        b.setContentDescription(label + "：" + text);
-        to.addView(b, Ui.gap(this, 4));
-        if (value != null) to.addView(Ui.link(this, "改回現在", () -> pick(() -> set.accept(null))), Ui.gap(this, 6));
-        LedgerUi.error(to, error);
-    }
-
-    private void pickTime(long from, java.util.function.Consumer<Long> then) {
-        ZonedDateTime z = Instant.ofEpochMilli(from).atZone(zone);
-        DatePickerDialog d = new DatePickerDialog(this, (v, y, m, day) -> new TimePickerDialog(this, (w, h, min) -> {
-            long picked = ZonedDateTime.of(LocalDate.of(y, m + 1, day), LocalTime.of(h, min), zone).toInstant().toEpochMilli();
-            if (picked > App.get(this).clock.now()) {
-                Toast.makeText(this, "時間不能在未來", Toast.LENGTH_LONG).show();
-            } else {
-                then.accept(picked);
-            }
-        }, z.getHour(), z.getMinute(), DateFormat.is24HourFormat(this)).show(), z.getYear(), z.getMonthValue() - 1, z.getDayOfMonth());
-        d.getDatePicker().setMaxDate(App.get(this).clock.now());
-        d.show();
+        LedgerUi.time(this, to, label, value, error, v -> pick(() -> set.accept(v)));
     }
 
     // ---- 存檔 ----
@@ -438,7 +469,8 @@ public class TradeActivity extends BaseActivity {
         footer.removeAllViews();
         if (problem != null) footer.addView(Ui.warn(this, "⚠ " + problem), Ui.gap(this, 0));
         // 出場的賺賠是結果，不是警告
-        if (asked != null) footer.addView(mode.equals(CLOSE) ? Ui.body(this, asked) : Ui.warn(this, asked), Ui.gap(this, 0));
+        if (asked != null && mode.equals(CLOSE)) LedgerUi.asked(footer, asked);
+        else if (asked != null) footer.addView(Ui.warn(this, asked), Ui.gap(this, 0));
         String name = saving ? "儲存中…" : asked == null ? (mode.equals(CLOSE) ? "看結果" : "記下來")
                 : mode.equals(CLOSE) ? "確定出場" : "照樣記下來";
         footer.addView(Ui.button(this, name, true, this::save), Ui.gap(this, 10));
@@ -453,14 +485,19 @@ public class TradeActivity extends BaseActivity {
         String seen = asked;
         // 複製一份，存的過程中畫面上再打字也不影響
         TradeForm copy = form == null ? null : TradeForm.restore(form.save());
-        String p = price, n = note, id = getIntent().getStringExtra(ID);
+        String p = price, n = note, size = part, id = getIntent().getStringExtra(ID);
         Long time = at;
         Trade.ExitReason why = reason;
+        Keep hold = keep;
+        boolean every = all;
         load(() -> {
             Outcome o = new Outcome();
             o.problem = LedgerUi.attempt(() -> {
                 if (copy != null) open(app, copy, seen, o);
-                else edit(app, id, p, n, time, why, seen, o);
+                else synchronized (SAVED) {
+                    if (mode.equals(CLOSE) && SAVED.contains(token)) o.saved = true;
+                    else edit(app, id, p, size, n, time, why, hold, every, seen, o);
+                }
             });
             if (o.saved) LedgerUi.redraw(this);
             return o;
@@ -475,9 +512,10 @@ public class TradeActivity extends BaseActivity {
             }
             Board.Row row = around.rows.get(f.symbol);
             Ledger l = app.ledger();
-            TradeForm.Checked c = f.check(app.clock.now(), app.watchlist().symbols(), row == null ? null : f.filters(row.coin), l.account(null));
+            TradeForm.Checked c = f.check(app.clock.now(), app.watchlist().symbols(), row == null ? null : f.filters(row.coin), l.account(null, Ledger.pricesAt(around.prices, f.at == null ? app.clock.now() : f.at, app.clock.now())));
             o.errors = c.errors;
             if (c.request == null) return;
+            c.request.prices = around.prices;
             o.ask = LedgerWords.warning(l.previewOpen(c.request).violations);
             if (o.ask != null && !o.ask.equals(seen)) return;
             o.trade = l.open(c.request);
@@ -486,10 +524,10 @@ public class TradeActivity extends BaseActivity {
         }
     }
 
-    private void edit(App app, String id, String text, String newNote, Long time, Trade.ExitReason why, String seen, Outcome o) {
+    private void edit(App app, String id, String text, String size, String newNote, Long time, Trade.ExitReason why, Keep keep, boolean every, String seen, Outcome o) {
         Ledger l = app.ledger();
         if (mode.equals(NOTE)) {
-            o.trade = l.setNote(id, newNote.trim());
+            o.trade = l.describe(id, newNote.trim(), keep, every);
             o.saved = true;
             return;
         }
@@ -499,15 +537,32 @@ public class TradeActivity extends BaseActivity {
             o.errors.put(move ? Field.STOP : Field.ENTRY, bad);
             return;
         }
-        BigDecimal v = Amounts.parse(text);
+        BigDecimal v = Amounts.parse(text), some = null;
+        Trade held = l.trade(id);
+        if (!move && held != null && held.strategy == Strategy.LONG_TERM) {
+            bad = LedgerWords.numberProblem(size);
+            if (bad == null && Amounts.parse(size).compareTo(held.qty) > 0) bad = "比手上的多，最多 " + Amounts.plain(held.qty);
+            if (bad != null) {
+                o.errors.put(Field.QTY, bad);
+                return;
+            }
+            some = Amounts.parse(size);
+        }
         long when = time == null ? app.clock.now() : time;
         Trade t = l.trade(id);
         if (t != null && t.isOpen()) {
             o.ask = move ? (t.widens(v) ? "這次會記成違規：止損往不利的方向移" : null)
-                    : "以 " + Words.price(v.doubleValue()) + " 出場：" + LedgerWords.result(t, v) + "。記下去就不能改。";
+                    : "以 " + Words.price(v.doubleValue()) + " 出場：" + (some == null ? LedgerWords.result(t, v)
+                    : LedgerWords.money(t.pnlAt(v).multiply(some).divide(t.qty, java.math.MathContext.DECIMAL64)))
+                    + "。記下去就不能改。" + (some == null ? "" : HedgeText.selling(l.exposure(t.symbol), some));
             if (o.ask != null && !o.ask.equals(seen)) return;
         }
-        o.trade = move ? l.moveStop(id, v, when) : l.close(id, v, when, why);
+        if (move) {
+            o.trade = l.moveStop(id, v, when);
+        } else {
+            o.trade = l.close(id, some, v, when, why);
+            SAVED.add(token);
+        }
         o.saved = true;
     }
 
@@ -520,6 +575,8 @@ public class TradeActivity extends BaseActivity {
             show();
             return;
         }
+        Board.Row row = o.trade == null ? null : around.rows.get(o.trade.symbol);
+        sameContract = row != null && row.hedge != null && row.hedge.has(tw.tradegate.core.ledger.Hedge.Kind.USDT) && o.trade.market == tw.tradegate.rules.Market.FUTURES;
         // 有止損的單，存好後再提醒一次去交易所掛單
         if ((mode.equals(OPEN) || mode.equals(MOVE)) && o.trade != null && o.trade.currentStop() != null) {
             done = "已記下。" + Words.base(o.trade.symbol) + " 的止損是 " + Words.price(o.trade.currentStop().doubleValue()) + "。";
@@ -533,6 +590,7 @@ public class TradeActivity extends BaseActivity {
         content.removeAllViews();
         LinearLayout c = Ui.card(this);
         c.addView(Ui.heading(this, done));
+        if (sameContract) c.addView(Ui.warn(this, HedgeText.SAME_POSITION), Ui.gap(this, 8));
         c.addView(Ui.body(this, mode.equals(MOVE) ? "如果你真的有單，現在去交易所把止損單改成同一個價格。"
                 : "如果你真的下了單，現在去交易所把止損單掛上。"), Ui.gap(this, 8));
         c.addView(Ui.button(this, "完成", true, this::finish), Ui.gap(this, 12));

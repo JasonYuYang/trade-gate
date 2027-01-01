@@ -2,7 +2,6 @@ package tw.tradegate;
 
 import tw.tradegate.core.board.Board;
 import tw.tradegate.core.board.Plan;
-import tw.tradegate.core.board.StopAdvice;
 import tw.tradegate.core.board.Words;
 import tw.tradegate.rules.Direction;
 import tw.tradegate.rules.LongTerm;
@@ -28,8 +27,15 @@ record Tile(String base, String pill, Kind kind, String price, Trend trend, List
         Plan p = r.main();
         String pill;
         Kind kind;
-        if (r.held()) {
-            for (StopAdvice s : Face.urgent(r)) out.add(new Text(Face.stopWords(s, r, r.stops.size() > 1), !Face.calm(s, r)));
+        if (r.hedge != null) out.add(new Text(Words.hedge(r), r.hedgeTrouble()));
+        if (Words.signalToo(r) != null) out.add(new Text(Words.signalToo(r), false));
+        if (r.shortToo() && !r.needsAction()) {
+            pill = (p == r.shortTerm ? "短期" : "") + Words.verdict(p);
+            kind = kind(p);
+            out.add(new Text(Words.shortReason(r, p), false));
+            for (Text t : Face.stopLines(Face.urgent(r), r, false)) out.add(new Text("另有" + t.words(), t.warn()));
+        } else if (r.held() || r.hedgeTrouble()) {
+            out.addAll(Face.stopLines(Face.urgent(r), r, r.stops.size() > 1));
             pill = r.needsAction() ? "要處理" : "持倉";
             kind = r.needsAction() ? Kind.ACT : Kind.CALM;
         } else {
