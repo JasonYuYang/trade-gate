@@ -365,16 +365,20 @@ public final class Words {
 
     /** 這個幣的避險狀態；沒有避險是 null。 */
     public static String hedge(Board.Row r) {
-        return r.hedge == null ? null : hedge(r.hedge, r.coin.price.value);
+        return r.hedge == null ? null : hedge(r.hedge, r.coin.price.value, r.hedgeTouched);
     }
 
-    public static String hedge(Exposure e, Double price) {
+    /** @param t 最近的 K 棒碰過什麼；現價已經到了的話，先說現價的 */
+    public static String hedge(Exposure e, Double price, Exposure.Touched t) {
         BigDecimal now = price == null ? null : BigDecimal.valueOf(price), over = e.uncovered();
         if (now != null && e.dead(now)) return "避險空單可能已被強平，請到交易所確認";
+        if (t == Exposure.Touched.LIQUIDATION) return "價格碰過估算的強平價，請到交易所確認避險還在不在";
         if (e.doubled() != null) return (e.doubled() == Hedge.Kind.COIN ? "幣本位" : "USDT 本位") + "避險有兩筆，可能重複記了，請到帳本處理";
         if (over.signum() > 0) return "避險空單比現貨多 " + coins(over) + " 顆，多的不是避險";
         if (now != null && e.pastPlan(now)) return "已漲到你設的價，照計畫該收掉避險空單";
+        if (t == Exposure.Touched.PLAN) return "價格碰過你設的收掉價，請確認避險要不要收";
         if (now != null && e.mergedDead(now)) return "如果是全倉，避險和訊號空單可能已被強平，請到交易所確認";
+        if (t == Exposure.Touched.MERGED) return "價格碰過全倉的強平價，如果是全倉，請確認避險和訊號空單還在不在";
         return "避險空單 " + coins(e.hedged) + " 顆";
     }
 

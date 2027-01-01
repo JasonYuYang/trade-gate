@@ -43,6 +43,7 @@ final class Book {
     /** 只懂版本 1 的 App 會把這份當成壞掉、換成空的；寫成版本 2，它才會說「請更新」。 */
     boolean needsVersion2() {
         if (!hedges.isEmpty()) return true;
+        for (Trade t : trades) if (t.from != null) return true; // 分批賣的：舊的 App 匯入時會把賣掉的那塊當成新的一筆，同樣的幣算兩次
         for (Trade t : trades) if (t.own) return true; // 舊的 App 不認得，會叫人賣掉，存檔時還會把標記弄丟
         for (Trade t : trades) for (Violation v : t.violations) if (v.kind == Violation.Kind.HEDGE_UNCOVERED) return true;
         for (Trade a : trades) {

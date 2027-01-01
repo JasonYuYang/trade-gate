@@ -249,12 +249,21 @@ public class LedgerActivity extends BaseActivity {
 
     // ---- 避險 ----
 
+    /** 現價現在就在線上面，不是衝上去又掉回來。 */
+    private static boolean reached(Exposure e, Double price, Exposure.Touched t) {
+        if (price == null) return false;
+        BigDecimal now = BigDecimal.valueOf(price);
+        if (t == Exposure.Touched.LIQUIDATION) return e.dead(now); // 標題說的是強平價，不能因為過了收掉價就不教怎麼處理
+        return e.dead(now) || e.pastPlan(now) || e.mergedDead(now);
+    }
+
     private LinearLayout hedged(Exposure e, Page p) {
         LinearLayout c = Ui.card(this);
         Board.Row row = p.rows.get(e.symbol);
         Double price = row == null ? null : row.coin.price.value;
         c.addView(Ui.heading(this, Words.base(e.symbol) + "　" + (e.hedges.isEmpty() ? "避險已全部平倉" : HedgeText.net(e))));
-        if (row != null && row.hedgeTrouble() || e.doubled() != null || e.uncovered().signum() > 0) c.addView(Ui.warn(this, "⚠ " + Words.hedge(e, price)), Ui.gap(this, 4));
+        if (row != null && row.hedgeTrouble() || e.doubled() != null || e.uncovered().signum() > 0) c.addView(Ui.warn(this, "⚠ " + Words.hedge(e, price, row == null ? Exposure.Touched.NONE : row.hedgeTouched)), Ui.gap(this, 4));
+        if (row != null && row.hedgeTouched != Exposure.Touched.NONE && !reached(e, price, row.hedgeTouched)) c.addView(Ui.note(this, HedgeText.TOUCHED), Ui.gap(this, 2));
         if (e.doubled() != null) c.addView(Ui.note(this, HedgeText.DOUBLED), Ui.gap(this, 2));
         c.addView(Ui.pair(this, "長期現貨", Words.coins(e.spot) + " 顆"), Ui.gap(this, 6));
         if (e.midSpot.signum() > 0) c.addView(Ui.pair(this, "中期現貨", Words.coins(e.midSpot) + " 顆"));
@@ -272,7 +281,9 @@ public class LedgerActivity extends BaseActivity {
             if (e.soldPnl != null) all = all.add(e.soldPnl);
             if (e.pastPnl != null) all = all.add(e.pastPnl);
             money(c, "合計", all);
-            c.addView(Ui.note(this, "照現貨價 " + Words.price(price) + " 估算，合約的價格會差一點。"), Ui.gap(this, 2));
+            HedgeText.Line read = HedgeText.price(price, row.coin.price.fetchedAt, App.get(this).clock.now(), java.time.ZoneId.systemDefault());
+            c.addView(read.warn() ? Ui.warn(this, read.text()) : Ui.note(this, read.text()), Ui.gap(this, 2));
+            c.addView(Ui.note(this, "照現貨價估算，合約的價格會差一點。"), Ui.gap(this, 2));
         }
         for (Hedge.Kind k : Hedge.Kind.values()) {
             BigDecimal liq = e.liquidation(k);

@@ -94,10 +94,13 @@ public final class Board {
         public final LongTerm.Advice longAdvice;
         /** 這個幣的避險空單和現貨合計；沒有避險是 null。 */
         public final Exposure hedge;
+        /** 避險空單在最近的 K 棒裡碰過什麼；沒有避險是 NONE。 */
+        public final Exposure.Touched hedgeTouched;
 
         Row(CoinData coin, CoinData.Block block, CoinCheck.Result check, Plan mid, Plan shortTerm,
             List<StopAdvice> stops, Double longShare, Double ownShare, LongTerm.Advice longAdvice, Exposure hedge) {
             this.hedge = hedge;
+            this.hedgeTouched = hedge == null ? Exposure.Touched.NONE : hedge.touched(at -> StopAdvice.highSince(coin, at));
             this.coin = coin;
             this.block = block;
             this.check = check;
@@ -171,10 +174,16 @@ public final class Board {
                     && (p.slot == null || p.slot.outcome != Allocator.Outcome.ALREADY_HELD);
         }
 
-        /** 避險空單要處理：同一種合約有兩筆、超過現貨、可能已被強平，或漲到自己設的收掉價。 */
+        /** hedgeTouched 看到哪個時間為止；之後才收盤的還沒看過。 */
+        public long hedgeSeenUntil() {
+            return StopAdvice.seenUntil(coin);
+        }
+
+        /** 避險空單要處理：同一種合約有兩筆、超過現貨、可能已被強平，或漲到自己設的收掉價（包括衝上去又掉回來的）。 */
         public boolean hedgeTrouble() {
             if (hedge == null) return false;
             if (hedge.doubled() != null || hedge.uncovered().signum() > 0) return true;
+            if (hedgeTouched != Exposure.Touched.NONE) return true;
             if (coin.price.value == null) return false;
             BigDecimal now = BigDecimal.valueOf(coin.price.value);
             return hedge.dead(now) || hedge.pastPlan(now) || hedge.mergedDead(now);

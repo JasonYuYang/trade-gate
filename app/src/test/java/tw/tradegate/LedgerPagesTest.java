@@ -71,6 +71,15 @@ public class LedgerPagesTest {
         // SOL 緩漲、最後一天突破；其他是平的
         Http http = url -> {
             Http.Response r = fake.get(url);
+            if (r.code == 200 && spike > 0 && url.contains("/klines") && url.contains("BTCUSDT") && url.contains("interval=4h")) {
+                try {
+                    JSONArray b = new JSONArray(r.body);
+                    for (int i = 0; i < b.length(); i++) if (b.getJSONArray(i).getLong(0) == BAR) b.getJSONArray(i).put(2, String.valueOf(spike));
+                    r = new Http.Response(200, b.toString());
+                } catch (org.json.JSONException e) {
+                    throw new AssertionError(e);
+                }
+            }
             if (r.code != 200 || !url.contains("/klines") || !url.contains("SOLUSDT")) return r;
             try {
                 JSONArray a = new JSONArray(r.body);
@@ -85,6 +94,7 @@ public class LedgerPagesTest {
                 throw new AssertionError(e);
             }
         };
+        net = http;
         app = new App(kv, clock, http, null, 1);
         App.replace(app);
         app.settings.setEquity(10_000.0);
@@ -456,6 +466,28 @@ public class LedgerPagesTest {
         shots("ledger-hedge-past", LedgerActivity.class, null, "已平倉的避險（1）", null);
     }
 
+    /** 只賣一部分，存到一半旋轉畫面再按一次，不能賣兩次。 */
+    @Test
+    public void partialSaleIsSavedOnceAcrossRotation() {
+        spot();
+        Trade t = app.ledger().trades().get(0);
+        try (ActivityController<TradeActivity> c = Robolectric.buildActivity(TradeActivity.class,
+                TradeActivity.on(context(), TradeActivity.CLOSE, t.id)).setup()) {
+            waitFor(c.get(), "出場價");
+            field(c.get(), "這次賣幾顆（全部是 200）").setText("50");
+            field(c.get(), "出場價（USDT）").setText("80");
+            tap(c.get(), "看結果");
+            waitFor(c.get(), "確定出場");
+            tap(c.get(), "確定出場");
+            c.recreate();
+            waitFor(c.get(), "出場價");
+            tap(c.get(), "看結果");
+            until(c.get()::isFinishing);
+        }
+        assertEquals(t.qty.subtract(new BigDecimal("50")), app.ledger().trade(t.id).qty);
+        assertEquals("賣掉的只有一塊", 1, app.ledger().trades().stream().filter(x -> !x.isOpen()).count());
+    }
+
     @Test
     public void hedgeIsSavedOnceAndCoinsComeBack() {
         spot();
@@ -553,6 +585,8 @@ public class LedgerPagesTest {
         e = new Ledger.HedgeEdit();
         e.note = "只改備註";
         assertNull(editing(h, e, "100"));
+        assertEquals("碰過強平價之後，存一次就不再提醒，所以要先問", HedgeText.STILL_THERE, HedgeText.editing(h, BigDecimal.ZERO,
+                app.ledger().exposure("BTCUSDT"), app.ledger().previewEdit(h.id, e), BigDecimal.ZERO, new BigDecimal("100"), true));
         app.ledger().deleteHedge(h.id);
         HedgeRequest q = new HedgeRequest();
         q.symbol = "BTCUSDT";
@@ -564,9 +598,131 @@ public class LedgerPagesTest {
         assertTrue(HedgeText.outcome(app.ledger().previewHedge(q), q.kind, q.entry, true).toString().contains("全部避險約要 200 張"));
     }
 
+    /** 現價要說是什麼時候讀的；超過一小時就警告。 */
+    @Test
+    public void hedgePriceSaysWhenItWasRead() {
+        java.time.ZoneId utc = java.time.ZoneOffset.UTC;
+        HedgeText.Line p = HedgeText.price(100.5, NOW - 60_000, NOW, utc);
+        assertFalse(p.warn());
+        assertTrue(p.text(), p.text().startsWith("現價 100.5（") && p.text().endsWith(" 讀取）"));
+        p = HedgeText.price(100.5, NOW - 2 * 3_600_000L, NOW, utc);
+        assertTrue(p.warn());
+        assertTrue(p.text(), p.text().contains("現價是舊的"));
+        assertTrue(HedgeText.price(null, 0, NOW, utc).warn());
+    }
+
+    /** 收掉價少打一位，存下去首頁會叫人拆掉保護：要先說。 */
+    @Test
+    public void closePriceBelowTheMarketIsSaidBeforeSaving() {
+        spot();
+        Hedge h = hedge(Hedge.Kind.COIN, "100", "20");
+        Ledger.HedgeEdit e = new Ledger.HedgeEdit();
+        e.closeAbove = new BigDecimal("50");
+        assertTrue(editing(h, e, "100.5").contains("現價已經超過你填的收掉價"));
+        e.closeAbove = new BigDecimal("105");
+        assertNull(editing(h, e, "100.5"));
+    }
+
+    /** 現在這根 4 小時線的開盤時間，和它衝到多高（0 是沒有）。 */
+    private static final long BAR = Math.floorDiv(NOW, 4 * 3_600_000L) * 4 * 3_600_000L, HR = 3_600_000L;
+    private double spike;
+    private Http net;
+
+    private void barCloses() {
+        clock.now = BAR + 4 * HR + 120_000;
+        new Refresher(app.store, app.calendar, net, clock).refresh(app.watchlist().symbols(), clock.now + 300_000, new CoinStore.Run());
+    }
+
+    private Board.Row btc() {
+        for (Board.Row r : app.board().rows) if (r.symbol().equals("BTCUSDT")) return r;
+        throw new AssertionError();
+    }
+
+    private Hedge openHedge(long at) {
+        HedgeRequest q = new HedgeRequest();
+        q.symbol = "BTCUSDT";
+        q.kind = Hedge.Kind.USDT;
+        q.entry = new BigDecimal("100");
+        q.size = new BigDecimal("5");
+        q.margin = new BigDecimal("100");
+        q.openedAt = at;
+        return app.ledger().openHedge(q);
+    }
+
+    /** 修改頁開著的時候才更新到「碰過強平價」：存之前要先問，問過才不再提醒。 */
+    @Test
+    public void touchFoundWhileEditingIsAskedFirst() {
+        spot();
+        Hedge h = openHedge(NOW - HR);
+        spike = 130;
+        clock.now = BAR + 3 * HR;
+        try (ActivityController<HedgeActivity> c = Robolectric.buildActivity(HedgeActivity.class, HedgeActivity.edit(context(), h.id)).setup()) {
+            waitFor(c.get(), "進場均價（美元）");
+            barCloses();
+            assertEquals(tw.tradegate.core.ledger.Exposure.Touched.LIQUIDATION, btc().hedgeTouched);
+            tap(c.get(), "記下來");
+            waitFor(c.get(), HedgeText.STILL_THERE);
+            assertFalse(c.get().isFinishing());
+            tap(c.get(), "確定，記下來");
+            until(c.get()::isFinishing);
+        }
+        assertEquals(tw.tradegate.core.ledger.Exposure.Touched.NONE, btc().hedgeTouched);
+    }
+
+    /** 標題叫人去確認還在不在時，一定要教怎麼處理，就算現價也過了收掉價。 */
+    @Test
+    public void touchedCardSaysWhatToDo() {
+        spot();
+        Hedge h = openHedge(NOW - HR);
+        Ledger.HedgeEdit e = new Ledger.HedgeEdit();
+        e.closeAbove = new BigDecimal("99");
+        app.ledger().editHedge(h.id, e);
+        spike = 130;
+        barCloses();
+        try (ActivityController<LedgerActivity> c = Robolectric.buildActivity(LedgerActivity.class).setup()) {
+            waitFor(c.get(), "價格碰過估算的強平價");
+            assertNotNull(find(c.get(), HedgeText.TOUCHED));
+        }
+    }
+
+    /** 這根還沒收盤時存過修改，收盤後發現衝過強平價，一樣要提醒。 */
+    @Test
+    public void editBeforeTheBarClosesDoesNotHideTheSpike() {
+        spot();
+        Hedge h = openHedge(NOW - HR);
+        spike = 130;
+        clock.now = BAR + 3 * HR;
+        try (ActivityController<HedgeActivity> c = Robolectric.buildActivity(HedgeActivity.class, HedgeActivity.edit(context(), h.id)).setup()) {
+            waitFor(c.get(), "進場均價（美元）");
+            tap(c.get(), "記下來");
+            until(c.get()::isFinishing);
+        }
+        barCloses();
+        assertEquals(tw.tradegate.core.ledger.Exposure.Touched.LIQUIDATION, btc().hedgeTouched);
+    }
+
+    /** 原本那筆可能已經被強平，再記一筆會併進去：先說。 */
+    @Test
+    public void addingToATouchedHedgeWarnsFirst() {
+        spot();
+        openHedge(NOW - HR);
+        spike = 130;
+        barCloses();
+        try (ActivityController<HedgeActivity> c = Robolectric.buildActivity(HedgeActivity.class, HedgeActivity.open(context(), "BTCUSDT")).setup()) {
+            waitFor(c.get(), "開下去會變怎樣");
+            tap(c.get(), HedgeText.kind(Hedge.Kind.COIN));
+            Shadows.shadowOf((android.app.AlertDialog) org.robolectric.shadows.ShadowAlertDialog.getLatestDialog()).clickOnItem(1);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            field(c.get(), "進場價（美元）").setText("100");
+            field(c.get(), "空幾顆").setText("5");
+            tap(c.get(), "看結果");
+            waitFor(c.get(), HedgeText.MAYBE_GONE);
+        }
+    }
+
     private String editing(Hedge h, Ledger.HedgeEdit e, String price) {
         return HedgeText.editing(h, BigDecimal.ZERO, app.ledger().exposure("BTCUSDT"), app.ledger().previewEdit(h.id, e),
-                e.funding == null ? BigDecimal.ZERO : e.funding, new BigDecimal(price));
+                e.funding == null ? BigDecimal.ZERO : e.funding, new BigDecimal(price), false);
     }
 
     /** 平倉方式選錯，存之前要說出來。 */

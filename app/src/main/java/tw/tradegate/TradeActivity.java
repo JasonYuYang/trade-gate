@@ -69,6 +69,8 @@ public class TradeActivity extends BaseActivity {
         List<String> coins = new ArrayList<>();
         final Map<String, Board.Row> rows = new HashMap<>();
         final Map<String, Double> prices = new HashMap<>();
+        /** 長期現貨用買進價算的帳戶；補記以前的單時用。 */
+        Allocator.Account past;
         Allocator.Account account;
         TradeForm fresh;
         Trade trade;
@@ -97,6 +99,8 @@ public class TradeActivity extends BaseActivity {
     /** 長期改成自己長抱或照規則；null 是還沒動。all 是這個幣的長期全部一起改。 */
     private Keep keep;
     private boolean all;
+    /** 這一頁的出場只能記一次；可以只賣一部分，重複記不會被帳本擋下。 */
+    private String token = java.util.UUID.randomUUID().toString();
     /** 存好之後要提醒的話；還沒存是 null。 */
     private String done;
 
@@ -135,6 +139,7 @@ public class TradeActivity extends BaseActivity {
             all = state.getBoolean("all");
             done = state.getString("done");
             sameContract = state.getBoolean("same");
+            token = state.getString("token", token);
         }
         super.onCreate(state);
     }
@@ -152,6 +157,7 @@ public class TradeActivity extends BaseActivity {
         out.putBoolean("all", all);
         out.putString("done", done);
         out.putBoolean("same", sameContract);
+        out.putString("token", token);
     }
 
     /** 正在打字，背景更新不重組這頁。 */
@@ -187,6 +193,7 @@ public class TradeActivity extends BaseActivity {
                 for (StopAdvice s : r.stops) if (s.holding.id.equals(id)) a.advice = s;
             }
             a.account = l.account(null, a.prices);
+            a.past = l.account(null, Map.of());
             if (id != null) {
                 a.trade = l.trade(id);
                 if (a.trade == null) a.error = LedgerWords.error(LedgerException.Code.NOT_FOUND);
@@ -368,7 +375,7 @@ public class TradeActivity extends BaseActivity {
     private Sizing.Result size() {
         Board.Row row = around.rows.get(form.symbol);
         Filters f = row == null ? null : form.filters(row.coin);
-        return form.size(f, around.account, when(form.at));
+        return form.size(f, Ledger.pricesAt(around.prices, when(form.at), App.get(this).clock.now()) == around.prices ? around.account : around.past, when(form.at));
     }
 
     private long when(Long v) {
@@ -462,7 +469,8 @@ public class TradeActivity extends BaseActivity {
         footer.removeAllViews();
         if (problem != null) footer.addView(Ui.warn(this, "⚠ " + problem), Ui.gap(this, 0));
         // 出場的賺賠是結果，不是警告
-        if (asked != null) footer.addView(mode.equals(CLOSE) ? Ui.body(this, asked) : Ui.warn(this, asked), Ui.gap(this, 0));
+        if (asked != null && mode.equals(CLOSE)) LedgerUi.asked(footer, asked);
+        else if (asked != null) footer.addView(Ui.warn(this, asked), Ui.gap(this, 0));
         String name = saving ? "儲存中…" : asked == null ? (mode.equals(CLOSE) ? "看結果" : "記下來")
                 : mode.equals(CLOSE) ? "確定出場" : "照樣記下來";
         footer.addView(Ui.button(this, name, true, this::save), Ui.gap(this, 10));
@@ -486,7 +494,10 @@ public class TradeActivity extends BaseActivity {
             Outcome o = new Outcome();
             o.problem = LedgerUi.attempt(() -> {
                 if (copy != null) open(app, copy, seen, o);
-                else edit(app, id, p, size, n, time, why, hold, every, seen, o);
+                else synchronized (SAVED) {
+                    if (mode.equals(CLOSE) && SAVED.contains(token)) o.saved = true;
+                    else edit(app, id, p, size, n, time, why, hold, every, seen, o);
+                }
             });
             if (o.saved) LedgerUi.redraw(this);
             return o;
@@ -501,7 +512,7 @@ public class TradeActivity extends BaseActivity {
             }
             Board.Row row = around.rows.get(f.symbol);
             Ledger l = app.ledger();
-            TradeForm.Checked c = f.check(app.clock.now(), app.watchlist().symbols(), row == null ? null : f.filters(row.coin), l.account(null, around.prices));
+            TradeForm.Checked c = f.check(app.clock.now(), app.watchlist().symbols(), row == null ? null : f.filters(row.coin), l.account(null, Ledger.pricesAt(around.prices, f.at == null ? app.clock.now() : f.at, app.clock.now())));
             o.errors = c.errors;
             if (c.request == null) return;
             c.request.prices = around.prices;
@@ -543,10 +554,15 @@ public class TradeActivity extends BaseActivity {
             o.ask = move ? (t.widens(v) ? "這次會記成違規：止損往不利的方向移" : null)
                     : "以 " + Words.price(v.doubleValue()) + " 出場：" + (some == null ? LedgerWords.result(t, v)
                     : LedgerWords.money(t.pnlAt(v).multiply(some).divide(t.qty, java.math.MathContext.DECIMAL64)))
-                    + "。" + (some == null ? "" : HedgeText.selling(l.exposure(t.symbol), some)) + "記下去就不能改。";
+                    + "。記下去就不能改。" + (some == null ? "" : HedgeText.selling(l.exposure(t.symbol), some));
             if (o.ask != null && !o.ask.equals(seen)) return;
         }
-        o.trade = move ? l.moveStop(id, v, when) : l.close(id, some, v, when, why);
+        if (move) {
+            o.trade = l.moveStop(id, v, when);
+        } else {
+            o.trade = l.close(id, some, v, when, why);
+            SAVED.add(token);
+        }
         o.saved = true;
     }
 

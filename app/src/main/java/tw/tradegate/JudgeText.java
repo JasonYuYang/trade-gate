@@ -65,7 +65,7 @@ final class JudgeText {
             case QUOTA_FULL: return Order.none("風險額度已滿，這筆不開。額度照觀察清單的順序分配。");
             case STOP_PASSED: return Order.none("現價已越過止損，這個訊號不能用了。");
             default:
-                return Order.none(r.hedge != null && r.hedge.uncovered().signum() > 0 ? "避險空單比現貨多，先處理完才能再加空。"
+                return Order.none(r.hedge != null && r.hedge.uncovered().signum() > 0 ? "避險空單比現貨多，先處理完再看這個幣的訊號。"
                         : "同一個幣不開第二筆。");
         }
         if (equity == null) return Order.none("還沒填總資金，所以不算數量。");

@@ -2,6 +2,7 @@ package tw.tradegate.core.board;
 
 import tw.tradegate.core.Holding;
 import tw.tradegate.core.data.Candle;
+import tw.tradegate.core.data.CoinData;
 import tw.tradegate.rules.Bar;
 import tw.tradegate.rules.CoinCheck;
 import tw.tradegate.rules.Direction;
@@ -9,6 +10,7 @@ import tw.tradegate.rules.MidTerm;
 import tw.tradegate.rules.RuleConfig;
 import tw.tradegate.rules.Strategy;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /** 一筆持倉今天的止損要怎麼處理。 */
@@ -87,5 +89,34 @@ public final class StopAdvice {
             if (h.direction == Direction.LONG ? b.low <= h.stop : b.high >= h.stop) return true;
         }
         return false;
+    }
+
+    /**
+     * 這個時間之後的已收盤 K 棒最高到過多少；沒有 K 棒是 null。4 小時線沒涵蓋到的（太早，或還沒更新到）用日線補。
+     * 跨過這個時間的那一根也算：寧可多問一次，也不要漏掉強平。
+     */
+    static BigDecimal highSince(CoinData c, long at) {
+        double high = 0;
+        List<Candle> h4 = bars(c.h4.value), daily = bars(c.daily.value);
+        long first = h4.isEmpty() ? Long.MAX_VALUE : h4.get(0).bar.openTime, last = end(h4, RuleConfig.H4_MS);
+        for (Candle k : h4) if (k.bar.openTime + RuleConfig.H4_MS > at) high = Math.max(high, k.bar.high);
+        for (Candle k : daily) {
+            long close = k.bar.openTime + RuleConfig.DAY_MS;
+            if (close > at && (k.bar.openTime < first || close > last)) high = Math.max(high, k.bar.high);
+        }
+        return high == 0 ? null : BigDecimal.valueOf(high);
+    }
+
+    /** highSince 看到哪個時間為止；沒有 K 棒是 0。 */
+    static long seenUntil(CoinData c) {
+        return Math.max(end(bars(c.h4.value), RuleConfig.H4_MS), end(bars(c.daily.value), RuleConfig.DAY_MS));
+    }
+
+    private static List<Candle> bars(List<Candle> v) {
+        return v == null ? List.of() : v;
+    }
+
+    private static long end(List<Candle> v, long interval) {
+        return v.isEmpty() ? 0 : v.get(v.size() - 1).bar.openTime + interval;
     }
 }

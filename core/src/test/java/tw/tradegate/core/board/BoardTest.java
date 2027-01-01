@@ -48,6 +48,10 @@ public class BoardTest {
     final Set<String> up = new TreeSet<>(), down = new TreeSet<>();
 
     boolean freshH4;
+    /** 這個時間開盤的 K 棒（4 小時或日線）最高衝到 spike，收盤不變。 */
+    long spikeAt;
+    String spikeBar = "4h";
+    double spike;
 
     @Before
     public void setUp() {
@@ -65,6 +69,11 @@ public class BoardTest {
             Http.Response r = fake.get(url);
             if (r.code != 200 || !url.contains("/klines")) return r;
             String symbol = url.replaceAll(".*symbol=([A-Z]+).*", "$1");
+            if (spike > 0 && url.contains("interval=" + spikeBar)) {
+                JSONArray b = new JSONArray(r.body);
+                for (int i = 0; i < b.length(); i++) if (b.getJSONArray(i).getLong(0) == spikeAt) b.getJSONArray(i).put(2, String.valueOf(spike));
+                r = new Http.Response(200, b.toString());
+            }
             int sign = up.contains(symbol) ? 1 : down.contains(symbol) ? -1 : 0;
             if (sign == 0) return r;
             JSONArray a = new JSONArray(r.body);
@@ -319,6 +328,103 @@ public class BoardTest {
         assertEquals("避險空單可能已被強平，請到交易所確認", trouble(l, price * 0.8, "5", 0.1, null, true));
         assertEquals("已漲到你設的價，照計畫該收掉避險空單", trouble(l, price * 0.9, "5", 2, price * 0.95, true));
         assertEquals("避險空單比現貨多 5 顆，多的不是避險", trouble(l, price, "15", 2, null, true));
+    }
+
+    /** 價格半夜衝過強平價又掉回來：交易所已經平掉了，不能還說避險在。 */
+    @Test
+    public void spikeThroughTheHedgeIsNotForgotten() {
+        long h4 = 4 * 3_600_000L;
+        double price = board(book(), "BTCUSDT").rows.get(0).coin.price.value;
+        Ledger l = new Ledger(new tw.tradegate.core.Fakes.MemoryKv(), () -> NOW);
+        HedgeRequest q = new HedgeRequest();
+        q.symbol = "BTCUSDT";
+        q.kind = Hedge.Kind.USDT;
+        q.entry = Amounts.parse(Amounts.plain(price));
+        q.size = BigDecimal.ONE;
+        q.margin = Amounts.parse(Amounts.plain(price * 0.2)); // 約漲 19.4% 強平
+        q.closeAbove = Amounts.parse(Amounts.plain(price * 1.1));
+        q.openedAt = NOW - 2 * DAY;
+        Hedge h = l.openHedge(q);
+        lotOf(l, price);
+        assertEquals("避險空單 1 顆", spiked(l, 0, 0, false));
+        assertEquals("避險空單 1 顆", spiked(l, NOW - 2 * DAY - 120_000 - h4, price * 1.3, false)); // 開倉之前的不算
+        long last = Math.floorDiv(NOW, h4) * h4 - h4;
+        assertEquals("價格碰過你設的收掉價，請確認避險要不要收", spiked(l, last, price * 1.12, true));
+        assertEquals("價格碰過估算的強平價，請到交易所確認避險還在不在", spiked(l, last, price * 1.25, true));
+        // 去交易所看過、還在，存一次修改就不再提醒；匯出再讀回來也一樣
+        Ledger.HedgeEdit e = new Ledger.HedgeEdit();
+        e.closeAbove = q.closeAbove;
+        l.editHedge(h.id, e);
+        assertEquals("沒說看到哪裡，就不能當成確認過", "價格碰過估算的強平價，請到交易所確認避險還在不在", spiked(l, last, price * 1.25, true));
+        e.seenUntil = last; // 存的時候這根還沒收盤，使用者沒看過
+        l.editHedge(h.id, e);
+        assertEquals("價格碰過估算的強平價，請到交易所確認避險還在不在", spiked(l, last, price * 1.25, true));
+        e.seenUntil = board(book(), "BTCUSDT").rows.get(0).hedgeSeenUntil();
+        assertEquals(last + h4, e.seenUntil);
+        l.editHedge(h.id, e);
+        Ledger other = new Ledger(new tw.tradegate.core.Fakes.MemoryKv(), () -> NOW);
+        other.importJson(l.exportJson(null));
+        assertEquals("避險空單 1 顆", spiked(l, last, price * 1.25, false));
+        assertEquals("避險空單 1 顆", spiked(other, last, price * 1.25, false));
+    }
+
+    /** 比 4 小時線更早的，用日線看。 */
+    @Test
+    public void oldSpikeIsSeenInDailyBars() {
+        double price = board(book(), "BTCUSDT").rows.get(0).coin.price.value;
+        Ledger l = new Ledger(new tw.tradegate.core.Fakes.MemoryKv(), () -> NOW);
+        HedgeRequest q = new HedgeRequest();
+        q.symbol = "BTCUSDT";
+        q.kind = Hedge.Kind.USDT;
+        q.entry = Amounts.parse(Amounts.plain(price));
+        q.size = BigDecimal.ONE;
+        q.margin = Amounts.parse(Amounts.plain(price * 0.2));
+        q.openedAt = NOW - 100 * DAY;
+        l.openHedge(q);
+        lotOf(l, price);
+        spikeBar = "1d";
+        assertEquals("價格碰過估算的強平價，請到交易所確認避險還在不在", spiked(l, LAST - 80 * DAY, price * 1.3, true));
+    }
+
+    /** 開倉那根 K 棒後半段衝上去也要看到。 */
+    @Test
+    public void spikeInTheOpeningBarIsSeen() {
+        long h4 = 4 * 3_600_000L, last = Math.floorDiv(NOW, h4) * h4 - h4;
+        double price = board(book(), "BTCUSDT").rows.get(0).coin.price.value;
+        Ledger l = new Ledger(new tw.tradegate.core.Fakes.MemoryKv(), () -> NOW);
+        lotOf(l, price);
+        HedgeRequest q = new HedgeRequest();
+        q.symbol = "BTCUSDT";
+        q.kind = Hedge.Kind.USDT;
+        q.entry = Amounts.parse(Amounts.plain(price));
+        q.size = BigDecimal.ONE;
+        q.margin = Amounts.parse(Amounts.plain(price * 0.2));
+        q.openedAt = last + 3_600_000L;
+        l.openHedge(q);
+        assertEquals("價格碰過估算的強平價，請到交易所確認避險還在不在", spiked(l, last, price * 1.25, true));
+    }
+
+    private static void lotOf(Ledger l, double price) {
+        OpenRequest q = new OpenRequest();
+        q.symbol = "BTCUSDT";
+        q.strategy = Strategy.LONG_TERM;
+        q.direction = Direction.LONG;
+        q.entry = Amounts.parse(Amounts.plain(price));
+        q.qty = BigDecimal.ONE;
+        q.equity = new BigDecimal("10000");
+        q.openedAt = NOW - 100 * DAY;
+        l.open(q);
+    }
+
+    private String spiked(Ledger l, long at, double high, boolean want) {
+        spikeAt = at;
+        spike = high;
+        kv.map.clear();
+        settings.setEquity(10_000.0);
+        Board.Row r = board(new Board.Book(List.of(), book().account, DrawdownLines.Level.NORMAL, DrawdownLines.Level.NORMAL,
+                DrawdownLines.Level.NORMAL, l.exposures()), "BTCUSDT").rows.get(0);
+        assertEquals(want, r.hedgeTrouble());
+        return Words.hedge(r);
     }
 
     /** 開一筆避險、看這一列怎麼說，再平掉。margin 是名目的幾倍。 */
