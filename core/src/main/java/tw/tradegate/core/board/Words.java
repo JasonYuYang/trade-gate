@@ -336,11 +336,18 @@ public final class Words {
         return "（" + first + (r.mixed() ? "；自己長抱的除外" : "") + "）";
     }
 
-    /** 照規則賣之前要先平多少避險；不用是空的。只要平一部分時一定要說幾顆。 */
+    /** 照規則賣之前要先平多少避險；不用是空的。 */
     public static String closeFirst(Board.Row r) {
-        BigDecimal n = r.closeFirst();
-        if (n.signum() == 0) return "";
-        return n.compareTo(r.hedge.hedged) >= 0 ? "先平避險空單" : "先平掉 " + coins(n) + " 顆避險空單";
+        return closeFirst(r.closeFirst());
+    }
+
+    /** 只要平一部分時，一定要說平哪一種、平多少。 */
+    public static String closeFirst(Exposure.Close c) {
+        if (c == null) return "";
+        if (c.all) return "先平避險空單";
+        String usdt = c.usdt.signum() == 0 ? "" : " " + coins(c.usdt) + " 顆 USDT 本位避險";
+        String coin = c.contracts.signum() == 0 ? "" : " " + c.contracts.toPlainString() + " 張幣本位避險（約 " + coins(c.contractCoins) + " 顆）";
+        return "先平掉" + coin + (usdt.isEmpty() || coin.isEmpty() ? "" : "和") + usdt;
     }
 
     /** 避險空單要處理的事，每個幣一句；沒有是空的。 */

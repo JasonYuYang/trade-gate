@@ -178,12 +178,9 @@ final class HedgeText {
     /** 賣長期現貨前，如果有避險要先說。@param part 這次賣幾顆 */
     static String selling(Exposure e, BigDecimal part) {
         if (e.hedged.signum() == 0) return "";
-        BigDecimal left = e.spot.subtract(part);
-        StringBuilder b = new StringBuilder();
-        BigDecimal stuck = Exposure.over(e.pledged, left);
-        if (stuck.signum() > 0) b.append("其中 ").append(Words.coins(stuck)).append(" 顆押在避險空單裡，實際上要先平掉 ").append(Words.coins(e.closeFirst(left))).append(" 顆避險空單才能賣。");
-        BigDecimal over = Exposure.over(e.hedged, left);
-        if (over.signum() > 0) b.append("賣掉後會有 ").append(Words.coins(over)).append(" 顆避險空單沒有現貨可以抵，請一起平掉。");
-        return b.toString();
+        // 只說一個動作：押的幣要拿回來、空單要有現貨抵，是同一次平倉，分兩句會平兩次
+        Exposure.Close c = e.closeFirst(e.spot.subtract(part));
+        if (c == null) return "";
+        return "要" + Words.closeFirst(c) + "，再賣現貨" + (c.all ? "，不然空單沒有現貨可以抵。" : "；剩下的避險就還有現貨可以抵。");
     }
 }

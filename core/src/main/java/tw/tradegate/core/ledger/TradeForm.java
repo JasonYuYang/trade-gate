@@ -49,7 +49,7 @@ public final class TradeForm {
     public String symbol = "", entry = "", qty = "", stop = "", equity = "", risk = "", rewardRisk = "", note = "";
     public Strategy strategy = Strategy.MID;
     public Direction direction = Direction.LONG;
-    /** 長期：照規則，還是自己長抱。null 是還沒選，跟著這個幣手上的走。 */
+    /** 長期：照規則，還是自己長抱。null 是還沒選，當成照規則。 */
     public Keep keep;
     /** 進場時間；null 是「現在」，存檔那一刻才決定。 */
     public Long at;
@@ -117,10 +117,9 @@ public final class TradeForm {
         }
     }
 
-    /** 沒選時：手上全部都是「都不提醒」才跟著，其他一律照規則；猜錯了會看到提醒，不會該賣卻沒說。 */
-    public Keep keep(Board.Row r) {
-        if (!longTerm()) return Keep.RULE;
-        return keep != null ? keep : r != null && r.offRule() ? Keep.OWN : Keep.RULE;
+    /** 沒選就是照規則，不跟著手上的猜：猜錯的話，該賣時不會提醒。 */
+    public Keep keep() {
+        return longTerm() && keep != null ? keep : Keep.RULE;
     }
 
     public boolean longTerm() {
@@ -184,7 +183,7 @@ public final class TradeForm {
         q.strategy = strategy;
         q.direction = direction;
         q.note = note.trim();
-        q.keep = longTerm() && keep != null ? keep : Keep.RULE;
+        q.keep = keep();
         q.openedAt = at == null ? now : at;
         if (symbol.isEmpty()) bad.put(Field.SYMBOL, "請選一個幣");
         else if (!known.contains(symbol)) bad.put(Field.SYMBOL, "這個幣不在觀察清單，請先加回清單");

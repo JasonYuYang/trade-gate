@@ -152,9 +152,36 @@ public class OwnHoldTest {
         ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.USDT, "100", "2", "200"));
         Hedge coin = ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.COIN, "100", "1", "4"));
         Exposure e = ledger.exposure("BTCUSDT");
-        assertEquals(0, e.closeFirst(d("5")).signum());
-        assertEquals("多押 1 顆，平四分之一", 0, e.closeFirst(d("3")).compareTo(d("0.25").multiply(coin.coins())));
-        assertEquals("全部賣就全部平", 0, e.closeFirst(d("0")).compareTo(e.hedged));
+        assertNull(e.closeFirst(d("5")));
+        Exposure.Close c = e.closeFirst(d("3"));
+        assertEquals("押的幣多 1 顆：只有平幣本位才有用", 0, c.usdt.signum());
+        assertEquals("四分之一張，進位成整張", d("1"), c.contracts);
+        assertTrue("全部賣就全部平", e.closeFirst(d("0")).all);
+        assertFalse(c.all);
+    }
+
+    /** 照它說的真的平掉、真的賣掉：剩下的現貨抵得完，也夠押。現價和進場價差很多也一樣。 */
+    @Test
+    public void followingTheNumbersReallyWorks() {
+        String[][] all = { // USDT 幾顆、幣本位幾張、押幾顆、賣掉後剩幾顆
+                {"120", null, null, "100"}, {null, "90", "90", "40"}, {null, "90", "100", "70"}, {"30", "60", "70", "50"}, {"50", "20", "80", "60"}};
+        for (String[] x : all) {
+            L l = new L();
+            OpenRequest q = longTerm("BTCUSDT");
+            q.qty = d("150");
+            Trade t = l.ledger.open(q);
+            Hedge u = x[0] == null ? null : l.ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.USDT, "100", x[0], "9000"));
+            Hedge c = x[1] == null ? null : l.ledger.openHedge(HedgeLedgerTest.hedge(Hedge.Kind.COIN, "100", x[1], x[2]));
+            Exposure.Close now = l.ledger.exposure("BTCUSDT").closeFirst(d(x[3]));
+            if (now.usdt.signum() > 0) l.ledger.closeHedge(u.id, now.usdt, d("60"), T0 + 2 * HOUR, false);
+            if (now.contracts.signum() > 0) l.ledger.closeHedge(c.id, now.contracts, d("60"), T0 + 2 * HOUR, false);
+            l.ledger.close(t.id, d("150").subtract(d(x[3])), d("60"), T0 + 3 * HOUR, Trade.ExitReason.REBALANCE);
+            Exposure e = l.ledger.exposure("BTCUSDT");
+            assertEquals(0, e.uncovered().signum());
+            double most = e.hedged.max(e.pledged).doubleValue(), left = Double.parseDouble(x[3]);
+            assertTrue("不夠：" + most, most <= left * 1.005);
+            assertTrue("平過頭：" + most, most > left - 2);
+        }
     }
 
     // ---- 匯入後同一種避險有兩筆 ----

@@ -313,40 +313,42 @@ public class LedgerPagesTest {
         h.margin = new BigDecimal("15000");
         h.openedAt = NOW - DAY;
         app.ledger().openHedge(h);
-        shots("main-half-hedged", MainActivity.class, null, "BTC（先平掉 20 顆避險空單；自己長抱的除外） 要賣出", null);
-        shots("ledger-half-hedged", LedgerActivity.class, null, "照規則的想賣，要先平掉 20 顆避險空單", null);
-        shots("trade-close-rule", TradeActivity.class, TradeActivity.on(context(), TradeActivity.CLOSE, rule.id), "照規則的想賣，要先平掉 20 顆避險空單", null);
-        assertTrue(HedgeText.selling(app.ledger().exposures().get("BTCUSDT"), rule.qty).contains("有 20 顆避險空單"));
+        shots("main-half-hedged", MainActivity.class, null, "BTC（先平掉 20 顆 USDT 本位避險；自己長抱的除外） 要賣出", null);
+        shots("ledger-half-hedged", LedgerActivity.class, null, "照規則的想賣，要先平掉 20 顆 USDT 本位避險", null);
+        shots("trade-close-rule", TradeActivity.class, TradeActivity.on(context(), TradeActivity.CLOSE, rule.id), "照規則的想賣，要先平掉 20 顆 USDT 本位避險", null);
+        assertTrue(HedgeText.selling(app.ledger().exposures().get("BTCUSDT"), rule.qty).contains("要先平掉 20 顆 USDT 本位避險，再賣現貨"));
+        assertEquals("沒有多出來的，就什麼都不說", "", HedgeText.selling(app.ledger().exposures().get("BTCUSDT"), new BigDecimal("50")));
         app.ledger().close(rule.id, new BigDecimal("100"), NOW, Trade.ExitReason.REBALANCE);
         Board.Row r = app.board().rows.get(0);
-        assertEquals(Keep.RULE, TradeForm.from(r, Strategy.LONG_TERM, app.settings).keep(r));
+        assertEquals(Keep.RULE, TradeForm.from(r, Strategy.LONG_TERM, app.settings).keep());
         assertEquals("自己長抱", JudgeText.longVerdict(r));
         assertTrue(JudgeText.longReasons(r, 30_000.0).toString().contains("低於目標時會說可以買"));
         shots("hold-edit-buy", TradeActivity.class, TradeActivity.on(context(), TradeActivity.NOTE, core.id).putExtra(TradeActivity.KEEPING, true), "自己長抱，可以買時提醒", null);
     }
 
-    /** 新買的預設跟手上的一樣；選了就照選的，旋轉也不會不見。 */
+    /** 新買的一律預設照規則；選了就照選的，旋轉也不會不見。 */
     @Test
-    public void newLotFollowsWhatIsHeld() {
+    public void newLotIsRuleUnlessChosen() {
         Board.Row none = app.board().rows.get(0);
-        assertEquals(Keep.RULE, TradeForm.from(none, Strategy.LONG_TERM, app.settings).keep(none));
+        assertEquals(Keep.RULE, TradeForm.from(none, Strategy.LONG_TERM, app.settings).keep());
         app.ledger().describe(spot().id, "", Keep.OWN, false);
         Board.Row held = app.board().rows.get(0);
         TradeForm f = TradeForm.from(held, Strategy.LONG_TERM, app.settings);
-        assertEquals(Keep.OWN, f.keep(held));
+        assertEquals("不跟著手上的猜，不然該賣時不會提醒", Keep.RULE, f.keep());
         assertEquals("不照規則，不幫他算要補多少", "", f.qty);
         f.keep = Keep.OWN_BUY;
-        assertEquals(Keep.OWN_BUY, TradeForm.restore(f.save()).keep(held));
+        assertEquals(Keep.OWN_BUY, TradeForm.restore(f.save()).keep());
         f.strategy = Strategy.MID;
         f.keep = Keep.OWN;
-        assertEquals(Keep.RULE, f.keep(held));
-        shots("trade-long-own", TradeActivity.class, TradeActivity.newTrade(context(), "BTCUSDT", Strategy.LONG_TERM), "規則說要賣時，不會提醒你", x -> {
+        assertEquals(Keep.RULE, f.keep());
+        shots("trade-long-own", TradeActivity.class, TradeActivity.newTrade(context(), "BTCUSDT", Strategy.LONG_TERM), "照長期規則", x -> {
+            assertNotNull(find(x, "會提醒你全部賣出"));
             field(x, "數量").setText("2");
             tap(x, "記下來");
             until(x::isFinishing);
         });
         List<Trade> all = app.ledger().trades();
-        assertTrue(all.get(all.size() - 1).own);
+        assertEquals(Keep.RULE, all.get(all.size() - 1).keep);
     }
 
     /** 匯入舊備份後同一種避險有兩筆：首頁和帳本都要說，並說怎麼處理。 */
@@ -416,7 +418,7 @@ public class LedgerPagesTest {
         shots("hedge-sell-spot", TradeActivity.class, TradeActivity.on(context(), TradeActivity.CLOSE, t.id), "出場價", a -> {
             field(a, "出場價（USDT）").setText("100");
             tap(a, "看結果");
-            waitFor(a, "賣掉後會有 120 顆避險空單沒有現貨可以抵");
+            waitFor(a, "要先平避險空單，再賣現貨，不然空單沒有現貨可以抵");
         });
         app.ledger().close(t.id, new BigDecimal("100"), NOW, Trade.ExitReason.MANUAL);
         shots("ledger-naked", LedgerActivity.class, null, "避險空單比現貨多 120 顆", null);

@@ -280,9 +280,9 @@ public class BoardTest {
     public void hedgeIsClosedFirstOnlyWhenTheRestCannotCoverIt() {
         down.add("ETHUSDT");
         assertEquals("長期（現貨）：ETH（自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 5));
-        assertEquals("長期（現貨）：ETH（先平掉 1 顆避險空單；自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 4));
+        assertEquals("長期（現貨）：ETH（先平掉 1 顆 USDT 本位避險；自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 4));
         assertEquals("長期（現貨）：ETH（自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.COIN, "10", "3", 3));
-        assertEquals("空單只有 1 顆，但押了 4 顆、只剩 3 顆：平四分之一", "長期（現貨）：ETH（先平掉 0.25 顆避險空單；自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.COIN, "10", "4", 3));
+        assertEquals("空單只有 1 顆，但押了 4 顆、只剩 3 顆：平四分之一，進位成整張", "長期（現貨）：ETH（先平掉 3 張幣本位避險（約 0.3 顆）；自己長抱的除外） 要賣出", mixedHedge(Hedge.Kind.COIN, "10", "4", 3));
         assertEquals("長期（現貨）：ETH（先平避險空單） 要賣出", mixedHedge(Hedge.Kind.USDT, "5", "300", 0));
     }
 

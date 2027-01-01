@@ -75,16 +75,51 @@ public final class Exposure {
         return over(hedged, spot);
     }
 
+    /** 賣現貨之前要先平多少避險。幣本位用張數：平倉頁填的就是張數，而且要用進場均價換算，用現價換會平不夠。 */
+    public static final class Close {
+        /** USDT 本位幾顆、幣本位幾張、那幾張約幾顆。 */
+        public final BigDecimal usdt, contracts, contractCoins;
+        /** 每一種都要全部平掉。 */
+        public final boolean all;
+
+        private Close(BigDecimal usdt, BigDecimal contracts, BigDecimal contractCoins, boolean all) {
+            this.usdt = usdt;
+            this.contracts = contracts;
+            this.contractCoins = contractCoins;
+            this.all = all;
+        }
+    }
+
     /**
-     * 現貨只剩 left 顆之前，要先平掉幾顆避險；不用是 0，全部都要平就是 hedged。
-     * 兩個原因取大的：剩下的抵不了空單；幣本位押的幣比剩下的多，要平掉才拿得回來（平幾成，就拿回幾成）。
+     * 現貨只剩 left 顆之前，要先平掉多少避險；不用是 null。
+     * 先看幣本位押的幣夠不夠（平幾成，就拿回幾成，平 USDT 本位沒有用）；再看空單抵不抵得完，還多的先平 USDT 本位。
      */
-    public BigDecimal closeFirst(BigDecimal left) {
-        BigDecimal need = over(hedged, left), coins = BigDecimal.ZERO;
-        for (Hedge h : of(Hedge.Kind.COIN)) coins = coins.add(h.coins());
+    public Close closeFirst(BigDecimal left) {
+        BigDecimal usdt = BigDecimal.ZERO, contracts = usdt, coins = usdt, u = usdt, n = usdt;
+        for (Hedge h : of(Hedge.Kind.USDT)) usdt = usdt.add(h.coins());
+        for (Hedge h : of(Hedge.Kind.COIN)) {
+            contracts = contracts.add(h.size);
+            coins = coins.add(h.coins());
+        }
         BigDecimal stuck = over(pledged, left);
-        if (stuck.signum() > 0) need = need.max(coins.multiply(stuck).divide(pledged, 8, java.math.RoundingMode.UP));
-        return need;
+        if (stuck.signum() > 0) n = part(contracts, stuck, pledged);
+        BigDecimal rest = over(hedged.subtract(coins(n, coins, contracts)), left);
+        if (rest.signum() > 0) {
+            u = rest.min(usdt);
+            rest = rest.subtract(u);
+            if (rest.signum() > 0 && contracts.signum() > 0) n = n.add(part(contracts, rest, coins)).min(contracts);
+        }
+        if (u.signum() == 0 && n.signum() == 0) return null;
+        return new Close(u, n, coins(n, coins, contracts), u.compareTo(usdt) == 0 && n.compareTo(contracts) == 0);
+    }
+
+    /** size 的 a/b，進位到整張，不超過 size。 */
+    private static BigDecimal part(BigDecimal size, BigDecimal a, BigDecimal b) {
+        return size.multiply(a).divide(b, 6, java.math.RoundingMode.HALF_UP).setScale(0, java.math.RoundingMode.UP).min(size);
+    }
+
+    private static BigDecimal coins(BigDecimal n, BigDecimal coins, BigDecimal contracts) {
+        return n.signum() == 0 ? n : coins.multiply(n).divide(contracts, Decimals.MC);
     }
 
     /** have 比 left 多幾顆；差一點點手續費不算。 */

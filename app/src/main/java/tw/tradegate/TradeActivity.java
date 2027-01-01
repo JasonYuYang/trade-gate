@@ -295,7 +295,7 @@ public class TradeActivity extends BaseActivity {
             } else {
                 LedgerUi.error(c, errors.get(Field.DIRECTION));
                 c.addView(Ui.note(this, "長期只買現貨，不設止損；每次買進記一筆。只有 BTC、ETH。"), Ui.gap(this, 10));
-                keep(c, form.keep(row), v -> form.keep = v);
+                keep(c, form.keep(), v -> form.keep = v);
             }
         }
 
@@ -337,7 +337,7 @@ public class TradeActivity extends BaseActivity {
         String alone = "跌再多也要自己決定；賣掉後的賺賠另外列，不算進長期成績。";
         to.addView(Ui.note(this, now == Keep.RULE ? "規則的目標變成 0% 時，會提醒你全部賣出。"
                 : now == Keep.OWN_BUY ? "規則說要賣時，不會提醒你；低於目標時還是會說可以買。" + alone
-                : "規則說要賣時，不會提醒你。這個幣的長期全部都選這個，連可以買也不說。" + alone), Ui.gap(this, 4));
+                : "規則說要賣時，不會提醒你。這個幣的長期全部都選這個，連可以買也不說；之後新買的要再選一次。" + alone), Ui.gap(this, 4));
     }
 
     /** 備註頁這筆，可不可以改怎麼抱：還沒賣掉的長期才行。 */
@@ -499,7 +499,6 @@ public class TradeActivity extends BaseActivity {
                 return;
             }
             Board.Row row = around.rows.get(f.symbol);
-            f.keep = f.keep(row);
             Ledger l = app.ledger();
             TradeForm.Checked c = f.check(app.clock.now(), app.watchlist().symbols(), row == null ? null : f.filters(row.coin), l.account(null, around.prices));
             o.errors = c.errors;

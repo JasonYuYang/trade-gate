@@ -133,9 +133,9 @@ public final class Board {
             return anyOwn() && anyRule();
         }
 
-        /** 照規則的那部分賣掉之前，要先平掉幾顆避險；不用是 0。全部平才說全部，不然會拆掉自己長抱那部分的保護。 */
-        public BigDecimal closeFirst() {
-            if (hedge == null) return BigDecimal.ZERO;
+        /** 照規則的那部分賣掉之前，要先平掉多少避險；不用是 null。全部平才說全部，不然會拆掉自己長抱那部分的保護。 */
+        public Exposure.Close closeFirst() {
+            if (hedge == null) return null;
             BigDecimal left = BigDecimal.ZERO;
             for (StopAdvice s : stops) if (s.holding.own) left = left.add(BigDecimal.valueOf(s.holding.qty));
             return hedge.closeFirst(left);
